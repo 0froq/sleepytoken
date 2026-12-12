@@ -176,13 +176,20 @@ pub fn lines_with_ideas(
     let mut heading = String::new();
     let mut open_fence = None;
     let mut skip_next = false;
-    let mut front_matter = lines.first().is_some_and(|l| l.trim() == "---");
+    let mut front_matter = lines.first().is_some_and(|l| l.trim() == "---")
+        && lines.iter().skip(1).any(|l| l.trim() == "---");
     for (i, raw) in lines.iter().enumerate() {
         if skip_next {
             skip_next = false;
             continue;
         }
         let line = raw.trim();
+        if front_matter {
+            if i > 0 && line == "---" {
+                front_matter = false;
+            }
+            continue;
+        }
         let fence = code_fence(line);
         if let Some(open) = open_fence {
             if let Some((marker, "")) = fence
@@ -199,15 +206,11 @@ pub fn lines_with_ideas(
         if line.is_empty() {
             continue;
         }
-        if front_matter && i > 0 && line == "---" {
-            front_matter = false;
-        }
         if let Some(h) = heading_text(line) {
             heading = h.to_string();
             continue;
         }
-        let is_setext = !front_matter
-            && after_list_marker(line).is_none()
+        let is_setext = after_list_marker(line).is_none()
             && lines.get(i + 1).is_some_and(|next| {
                 let next = next.trim();
                 !next.is_empty()
@@ -354,6 +357,16 @@ mod tests {
         let body = "---\ntags: plans\n---\n- Add a weekly digest of finished tasks\n";
         let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
         assert!(items.is_empty());
+
+        // A `next:` key is front matter, not a `Next:` idea, and the closing `---` is skipped too (#167).
+        let body = "---\ndate: 2026-12-12\nprevious: \"[[2026-12-11]]\"\nnext: \"[[2026-12-13]]\"\n---\nQuiet day, mostly reviews.\n";
+        let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        assert!(items.is_empty());
+
+        let body = "---\ndate: 2026-12-12\nnext: \"[[2026-12-13]]\"\n---\n- [ ] Add a weekly digest of finished tasks\n";
+        let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].text, "Add a weekly digest of finished tasks");
     }
 
     #[test]
