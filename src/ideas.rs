@@ -87,7 +87,7 @@ pub fn redact(text: &str) -> String {
             r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}",
             r"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+",
             r"[A-Za-z0-9+/=_\-]{40,}",
-            r"[\w.+-]+@[\w-]+\.[\w.-]+",
+            r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}",
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
@@ -241,6 +241,7 @@ mod tests {
         assert!(!t.contains("sk-abc"));
         assert!(!t.contains("example.com"));
         assert!(!t.contains("xyz123"));
+        assert_eq!(redact("upgrade to react@18.3.1"), "upgrade to react@18.3.1");
     }
 
     #[test]
