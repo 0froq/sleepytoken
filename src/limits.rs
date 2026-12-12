@@ -237,6 +237,29 @@ mod tests {
     }
 
     #[test]
+    fn claude_hour_limit_in_a_reply_is_not_a_limit() {
+        let agents = crate::agents::all(&crate::config::Config::default());
+        let claude = agents.iter().find(|a| a.name == "claude").unwrap();
+        let m = Matcher::new(&claude.limit_patterns);
+        assert!(m.hit(
+            "5-hour limit reached ∙ resets 12:30am",
+            ExitStatus::Failed,
+            40
+        ));
+        assert!(m.hit(
+            "Claude AI usage limit reached|1796000000",
+            ExitStatus::Failed,
+            40
+        ));
+        for text in [
+            "Password reset links now expire after a 1-hour limit. Tests pass.",
+            "Added the 24-hour limit to the session cache.",
+        ] {
+            assert!(!m.hit(text, ExitStatus::Ok, 80), "{text}");
+        }
+    }
+
+    #[test]
     fn opencode_qwen_and_aider_limit_messages_are_limits() {
         let agents = crate::agents::all(&crate::config::Config::default());
         let hits = |name: &str, text: &str| {
