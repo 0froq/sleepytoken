@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run --at 7pm` fails with `start time "7pm" is not HH:MM`. Before, a bad `--at` said `wake time`, the same as a bad `--until` or `wake` in the config, which still do (#165).
 - The morning report says `1 agent`, `1 run` and `1 limit hit` for a count of one, in `REPORT.md`, the `good morning` line and the notification. Before, it said `1 agents`, `1 runs` and `1 limits hit` (#146).
 - `run --for 0m` (or `0h`, `0s`) fails with the `--for takes a duration like 6h, 90m or 1h30m` error before the night starts. Before, it set the wake time to now and stopped with "the wake time has already passed", though no wake time was given. `0h30m` is still 30 minutes (#152).
 - `run --for 6h` shows the night as `(6h 0m)` instead of `(5h 59m)`: the span on the night's first line is rounded to the nearest minute, as the start is taken a few milliseconds after the wake time is set (#145).

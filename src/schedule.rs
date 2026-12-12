@@ -12,8 +12,14 @@ pub struct Schedule {
 }
 
 pub fn wake_at(text: &str, now: DateTime<Local>) -> Result<DateTime<Local>> {
+    next_at(text, now, "wake")
+}
+
+/// The next `HH:MM` after `now`. `what` names the time in errors, so a bad
+/// `--at` says start time and a bad `--until` says wake time (#165).
+fn next_at(text: &str, now: DateTime<Local>, what: &str) -> Result<DateTime<Local>> {
     let time = NaiveTime::parse_from_str(text.trim(), "%H:%M")
-        .with_context(|| format!("wake time {text:?} is not HH:MM"))?;
+        .with_context(|| format!("{what} time {text:?} is not HH:MM"))?;
     let today = now.date_naive();
     let scheduled = Local.from_local_datetime(&today.and_time(time));
     if let Some(wake) = scheduled
@@ -24,13 +30,15 @@ pub fn wake_at(text: &str, now: DateTime<Local>) -> Result<DateTime<Local>> {
         return Ok(wake);
     }
     if scheduled.earliest().is_none() && time > now.time() {
-        bail!("that wake time does not exist today");
+        bail!("that {what} time does not exist today");
     }
-    let tomorrow = today.succ_opt().context("wake date is out of range")?;
+    let tomorrow = today
+        .succ_opt()
+        .with_context(|| format!("{what} date is out of range"))?;
     Local
         .from_local_datetime(&tomorrow.and_time(time))
         .earliest()
-        .context("that wake time does not exist tomorrow")
+        .with_context(|| format!("that {what} time does not exist tomorrow"))
 }
 
 impl Schedule {
@@ -49,7 +57,7 @@ impl Schedule {
             .ok()
             .and_then(Duration::try_minutes)
             .context("--run-minutes is too large")?;
-        let start_at = at.map(|t| wake_at(t, now)).transpose()?;
+        let start_at = at.map(|t| next_at(t, now, "start")).transpose()?;
         let anchor = start_at.unwrap_or(now);
         anchor
             .checked_add_signed(run_dur)
@@ -170,6 +178,23 @@ mod tests {
         assert_eq!(
             s3.wake,
             Local.with_ymd_and_hms(2026, 12, 9, 0, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn bad_at_names_the_start_time_and_bad_until_the_wake_time() {
+        let now = Local.with_ymd_and_hms(2026, 12, 8, 22, 30, 0).unwrap();
+        let err = Schedule::resolve(Some("7pm"), None, None, 90, 45, now).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("start time \"7pm\" is not HH:MM"),
+            "{err}"
+        );
+        let err = Schedule::resolve(None, None, Some("7am"), 90, 45, now).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("wake time \"7am\" is not HH:MM"),
+            "{err}"
         );
     }
 
