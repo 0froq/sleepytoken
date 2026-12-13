@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The grill step marks each answer with its source, and an answer nothing in your notes, sessions or files backs as `Source: guess`. The morning report opens with a *Guessed answers* section listing those questions per task, with what would settle each one, and the summary line says how many there are to check (`2 guesses to check`). Before, a guess read like any other answer in `GRILL.md`.
+
 ## 1.1.0 (2026-12-13)
 
 - Repositories reachable under two names, like `~/code` and `~/Code` on macOS, or through a link, are found once, so each TODO comment counts as one mention instead of two (#98).

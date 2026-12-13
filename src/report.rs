@@ -30,6 +30,66 @@ fn excerpt(path: &Path, lines: usize) -> Option<String> {
     Some(body.join("\n"))
 }
 
+fn strip_marks(line: &str) -> String {
+    line.replace("**", "")
+        .trim()
+        .trim_start_matches(['#', '>', '-', '*', ' '])
+        .trim_end_matches(['*', ' '])
+        .to_string()
+}
+
+fn question_text(line: &str) -> Option<String> {
+    let t = strip_marks(line);
+    if !t.ends_with('?') {
+        return None;
+    }
+    let rest = t.strip_prefix(['Q', 'q']).unwrap_or(&t);
+    let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let t = if digits.len() < rest.len() {
+        digits.trim_start_matches(['.', ')', ':', ' '])
+    } else {
+        t.as_str()
+    };
+    Some(t.trim().to_string())
+}
+
+fn guess_note(line: &str) -> Option<String> {
+    let t = strip_marks(line);
+    let lower = t.to_lowercase();
+    let value = lower.strip_prefix("source:")?.trim_start();
+    let word = ["guess", "none"]
+        .into_iter()
+        .find(|w| value.starts_with(w))?;
+    let start = t.len() - value.len() + word.len();
+    let note = t[start..]
+        .trim_start_matches(|c: char| c.is_alphabetic())
+        .trim_start_matches([',', ':', ';', '.', '-', '(', ' '])
+        .trim_end_matches([')', ' ']);
+    Some(note.to_string())
+}
+
+/// Answers in a GRILL.md marked `Source: guess`, each with the question it answers and what would settle it.
+pub(crate) fn guesses(grill: &str) -> Vec<(Option<String>, String)> {
+    let mut found = Vec::new();
+    let mut question = None;
+    let mut fence = false;
+    for line in grill.lines() {
+        if line.trim_start().starts_with("```") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        if let Some(q) = question_text(line) {
+            question = Some(q);
+        } else if let Some(note) = guess_note(line) {
+            found.push((question.clone(), note));
+        }
+    }
+    found
+}
+
 pub fn write(
     night: &Path,
     tasks: &[Task],
@@ -53,6 +113,38 @@ pub fn write(
         end.format("%H:%M"),
         count(agents.len(), "agent", "agents"),
     );
+    let mut guessed = 0;
+    let mut section = String::new();
+    for t in tasks {
+        let Ok(grill) = std::fs::read_to_string(t.dir.join("GRILL.md")) else {
+            continue;
+        };
+        let list = guesses(&grill);
+        if list.is_empty() {
+            continue;
+        }
+        guessed += list.len();
+        section.push_str(&format!(
+            "\n{} (`{}`):\n\n",
+            t.title,
+            util::tilde(&t.dir.join("GRILL.md"))
+        ));
+        for (q, note) in list {
+            let q = q.unwrap_or_else(|| "an answer with no question above it".into());
+            if note.is_empty() {
+                section.push_str(&format!("- {q}\n"));
+            } else {
+                section.push_str(&format!("- {q} Would settle it: {note}\n"));
+            }
+        }
+    }
+    if guessed > 0 {
+        s.push_str(&format!(
+            "## Guessed answers\n\nNothing in your notes, sessions or files backed {}, so the agent decided on its own. Check {} first.\n{section}\n",
+            if guessed == 1 { "this answer" } else { "these answers" },
+            if guessed == 1 { "it" } else { "them" },
+        ));
+    }
     s.push_str("## Agents\n\n| Agent | Runs | Minutes | Limits hit | At the end |\n|---|---|---|---|---|\n");
     for a in agents {
         let state = if a.retired {
@@ -118,8 +210,13 @@ pub fn write(
     }
     let path = night.join("REPORT.md");
     std::fs::write(&path, s)?;
+    let to_check = if guessed > 0 {
+        format!(", {} to check", count(guessed, "guess", "guesses"))
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "{done} done, {progress} in progress, {runs}, {limits} · {}",
+        "{done} done, {progress} in progress, {runs}, {limits}{to_check} · {}",
         util::tilde(&path)
     ))
 }
@@ -237,6 +334,70 @@ mod tests {
         );
         let summary = write(dir.path(), &[], &[], now, now).unwrap();
         assert!(summary.contains(", 0 runs, 0 limits hit · "), "{summary}");
+    }
+
+    #[test]
+    fn guesses_pair_each_guess_with_its_question() {
+        let grill = "# Round 1\n\n1. Who is it for?\nYou, from the March note.\nSource: notes/ideas.md\n\n**Q2. Which language?**\nRust, like your other tools.\n**Source:** guess, ask which stack you want\n\n### 3) How is it priced?\n- Free.\n- Source: none (no note mentions money)\n\n```\nSource: guess inside a fence\n```\n";
+        assert_eq!(
+            guesses(grill),
+            vec![
+                (
+                    Some("Which language?".into()),
+                    "ask which stack you want".into()
+                ),
+                (
+                    Some("How is it priced?".into()),
+                    "no note mentions money".into()
+                ),
+            ]
+        );
+        assert!(guesses("1. Who?\nSource: TASK.md, the second note\n").is_empty());
+        assert_eq!(guesses("Source: guess"), vec![(None, String::new())]);
+    }
+
+    #[test]
+    fn report_lists_guessed_answers_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let task_dir = dir.path().join("grok-adapter");
+        std::fs::create_dir(&task_dir).unwrap();
+        std::fs::write(
+            task_dir.join("GRILL.md"),
+            "1. Which models?\nGrok 4.\nSource: guess, check which model you pay for\n",
+        )
+        .unwrap();
+        let task = Task {
+            slug: "grok-adapter".into(),
+            title: "Grok adapter".into(),
+            kind: "build".into(),
+            why: String::new(),
+            brief: String::new(),
+            repo: None,
+            from: vec![],
+            dir: task_dir,
+            branch: None,
+            status: Status::Done,
+            agents: vec![],
+            last_agent: None,
+            runs: 1,
+            failures: 0,
+            note: String::new(),
+            limited_by: vec![],
+        };
+        let now = Local::now();
+        let summary = write(dir.path(), &[task], &[agent_state("codex", 1, 0)], now, now).unwrap();
+        assert!(
+            summary.starts_with("1 done, 0 in progress, 1 run, 0 limits hit, 1 guess to check · "),
+            "{summary}"
+        );
+        let report = std::fs::read_to_string(dir.path().join("REPORT.md")).unwrap();
+        let guessed = report.find("## Guessed answers").expect(&report);
+        assert!(guessed < report.find("## Agents").unwrap(), "{report}");
+        assert!(
+            report.contains("- Which models? Would settle it: check which model you pay for\n"),
+            "{report}"
+        );
+        assert!(report.contains("backed this answer"), "{report}");
     }
 
     #[test]

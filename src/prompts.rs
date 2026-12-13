@@ -58,6 +58,7 @@ pub fn grill(kind: &str) -> String {
 How to grill:
 - Map the idea as a design tree: every decision branches into the decisions that hang off it.
 - Work in rounds. A round is every decision whose prerequisites are already settled. Number each question, then answer it with a recommendation and the evidence behind it: the user's own notes and sessions quoted in TASK.md, files here, and facts you look up. Finding facts is your job: look them up, never guess. The decisions are yours too, tonight: make each one the way the user's notes suggest they would.
+- End every answer with a `Source:` line naming what backs it: the note or session quoted in TASK.md, the file here, or the link you looked up. When nothing backs it and you had to decide anyway, write `Source: guess` and, on the same line, what would settle it. The morning report lists every guess first, so mark each one honestly.
 - Each round's answers open the next round. Keep going until every branch is visited and nothing is silently assumed.
 
 Write every round, questions and answers, to GRILL.md. Then write SPEC.md: the goal, each decision and its reason, exactly what will exist by morning ({deliverable}), what is out of scope tonight, and how to check it works. Do not write any code in this step.
@@ -106,6 +107,7 @@ mod tests {
     #[test]
     fn prompts_carry_the_rules() {
         assert!(grill("build").contains("never guess"));
+        assert!(grill("build").contains("Source: guess"));
         assert!(grill("build").contains("Never git push"));
         assert!(build("fix", BuildMode::Continuing).starts_with("Another agent"));
         assert!(build("research", BuildMode::Fresh).contains("REPORT.md"));

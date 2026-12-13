@@ -40,7 +40,7 @@ Made in Türkiye 🇹🇷 by <a href="https://github.com/erkamyaman">erKam Yaman
     </td>
     <td width="25%" valign="top">
       <b>Grill</b><br>
-      Each idea is grilled one decision at a time, and the agent answers every question itself from your own notes. The result is a <code>SPEC.md</code>.
+      Each idea is grilled one decision at a time, and the agent answers every question itself from your own notes. Answers your notes can't back are marked as guesses. The result is a <code>SPEC.md</code>.
     </td>
     <td width="25%" valign="top">
       <b>Build</b><br>
@@ -166,7 +166,7 @@ in several places, or recently, ranks higher; `sleepytoken ideas` shows the list
   events.jsonl         every step, for `replay`
   grok-adapter/        one folder per task
     TASK.md            the idea, why it was picked, and the notes it came from
-    GRILL.md           every question the agent asked itself, and its answers
+    GRILL.md           every question the agent asked itself, its answers and their sources
     SPEC.md            what it decided to build
     NOTES.md           progress, so another agent can take over
     DONE.md            what was made, how to try it, what is left
@@ -249,7 +249,8 @@ limit_patterns = ["out of credits"]
 The grilling step follows Matt Pocock's [grill-me](https://github.com/mattpocock/skills) method (MIT):
 map the idea as a tree of decisions, settle them round by round, and look facts up instead of
 guessing. sleepytoken's change is that nobody is awake to answer, so the agent answers each question
-itself, citing the notes and sessions the idea came from.
+itself, citing the notes and sessions the idea came from. An answer nothing backs is marked
+`Source: guess`, and the morning report lists those guesses first, with what would settle each one.
 
 ## Sponsors
 
