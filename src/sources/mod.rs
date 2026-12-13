@@ -133,6 +133,16 @@ pub fn git_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Count nested Markdown blockquotes, with or without spaces between the marks.
+fn blockquote(mut line: &str) -> (usize, &str) {
+    let mut depth = 0;
+    while let Some(rest) = line.strip_prefix('>') {
+        depth += 1;
+        line = rest.trim_start();
+    }
+    (depth, line)
+}
+
 fn code_fence(line: &str) -> Option<(&str, &str)> {
     let marker = *line.as_bytes().first()?;
     if !matches!(marker, b'`' | b'~') {
@@ -190,27 +200,33 @@ pub fn lines_with_ideas(
             }
             continue;
         }
+        let (depth, line) = blockquote(line);
         let fence = code_fence(line);
-        if let Some(open) = open_fence {
-            if let Some((marker, "")) = fence
+        // A quoted fence ends with its quote. Deeper quote marks inside it are literal.
+        if let Some((open_depth, open)) = open_fence
+            && depth >= open_depth
+        {
+            if depth == open_depth
+                && let Some((marker, "")) = fence
                 && marker.starts_with(open)
             {
                 open_fence = None;
             }
             continue;
         }
-        if let Some((marker, _)) = fence {
-            open_fence = Some(marker);
+        open_fence = fence.map(|(marker, _)| (depth, marker));
+        if open_fence.is_some() || line.is_empty() {
             continue;
         }
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(h) = heading_text(line) {
+        // A heading inside a quote must not change the surrounding note's heading.
+        if depth == 0
+            && let Some(h) = heading_text(line)
+        {
             heading = h.to_string();
             continue;
         }
-        let is_setext = after_list_marker(line).is_none()
+        let is_setext = depth == 0
+            && after_list_marker(line).is_none()
             && lines.get(i + 1).is_some_and(|next| {
                 let next = next.trim();
                 !next.is_empty()
@@ -246,8 +262,10 @@ pub fn lines_with_ideas(
         }
         text.push_str(unchecked.unwrap_or(line));
         for next in lines.iter().skip(i + 1).take(2) {
-            let next = next.trim();
-            if next.is_empty()
+            let (next_depth, next) = blockquote(next.trim());
+            if next_depth != depth
+                || next.is_empty()
+                || (depth > 0 && next.starts_with("[!"))
                 || heading_text(next).is_some()
                 || after_list_marker(next).is_some()
                 || code_fence(next).is_some()
@@ -285,6 +303,19 @@ mod tests {
         assert!(items[0].text.contains("under \"Plans\""));
         assert_eq!(items[0].location, "notes.md:2");
         assert!(items[1].text.contains("menu bar"));
+
+        let body = "> [!todo] Later\n> - [ ] Add a weekly digest of finished tasks\n> Idea: a tiny menu bar token meter\n";
+        let items = lines_with_ideas(body, "markdown", "callout.md", Local::now(), None);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].text, "Add a weekly digest of finished tasks");
+        assert_eq!(items[0].location, "callout.md:2");
+        assert_eq!(items[1].text, "Idea: a tiny menu bar token meter");
+
+        let body = "> >- [ ] Add a weekly digest\n>> of finished tasks\n> > - [x] Ship it already\n> > Idea: a tiny menu bar token meter\n>> [!note] Later\n";
+        let items = lines_with_ideas(body, "markdown", "nested.md", Local::now(), None);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].text, "Add a weekly digest of finished tasks");
+        assert_eq!(items[1].text, "Idea: a tiny menu bar token meter");
 
         let body = "- [ ] Add a weekly digest of finished tasks\n+ [ ] Build a tiny menu bar token meter\n1. [ ] Write a changelog generator for my notes\n+ [x] Ship the release notes page\n2) [X] Record the demo video at night\n";
         let items = lines_with_ideas(body, "markdown", "todo.md", Local::now(), None);
@@ -374,6 +405,9 @@ mod tests {
         let cases = [
             "~~~~markdown\nIdea: example inside the tilde block\n```\nIdea: still in the tilde block\n~~~\nIdea: a short fence does not close the block\n~~~~ example\nIdea: a closing fence cannot have a language\n~~~~~",
             "````markdown\nIdea: example inside the backtick block\n```\nIdea: still in the backtick block\n````",
+            "> ```markdown\n> - [ ] Example inside a quoted block\n> ```",
+            "```markdown\n> ```\nIdea: still in the outer block\n```",
+            "> ~~~\n> Idea: the fence ends with the quote",
         ];
         for fence in cases {
             let body = format!("Idea: Add export settings\n{fence}\nIdea: Add a print layout");

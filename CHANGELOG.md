@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: unchecked tasks and `Idea:` lines inside blockquotes and Obsidian callouts now appear in `sleepytoken ideas` (#128).
 - Markdown notes skip Logseq's internal `logseq/` folder when it contains `config.edn`. Copies in `bak/` and `version-files/` no longer inflate mention counts or bring back completed tasks (#96).
 - `ideas` now reads TODO and FIXME comments in active linked Git worktrees. Before, it counted those worktrees as repositories but skipped their comments (#97).
 - `sleepytoken config` marks each `markdown`, `org` or `repos` entry that does not exist with `(not found)`, like a mistyped `~/note` for `~/notes`. Before, it showed the path as if it were read, while the sources skipped it without a word (#135).
