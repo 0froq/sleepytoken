@@ -102,7 +102,10 @@ enum Cmd {
     #[command(
         about = "Show every agent sleepytoken knows, whether it is installed, and how much budget it has left"
     )]
-    Status,
+    Status {
+        #[arg(long, help = "Print JSON")]
+        json: bool,
+    },
     #[command(
         about = "Queue something for tonight. It runs before the ideas sleepytoken finds itself"
     )]
@@ -114,6 +117,8 @@ enum Cmd {
     Report {
         #[arg(help = "Night folder (like ~/sleepytoken/2026-12-08); defaults to the latest night")]
         night: Option<PathBuf>,
+        #[arg(long, help = "Print JSON")]
+        json: bool,
     },
     #[command(about = "Play back a night's log in a few seconds (made for screen recordings)")]
     Replay {
@@ -263,7 +268,26 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Status => {
+        Cmd::Status { json } => {
+            if json {
+                let agents: Vec<serde_json::Value> = agents::all(&cfg)
+                    .iter()
+                    .map(|agent| {
+                        let usage = agent.path.as_ref().map(|_| usage::read(agent));
+                        agent_status_json(&agent.name, agent.path.is_some(), usage.as_ref())
+                    })
+                    .collect();
+                let queued = std::fs::read_to_string(night::queue_path()).unwrap_or_default();
+                ui::safe_println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "agents": agents,
+                        "pinned": tasks::queue_items(&queued).len(),
+                        "remembered": tasks::load_history().len(),
+                    }))?
+                );
+                return Ok(());
+            }
             ui::banner(env!("CARGO_PKG_VERSION"));
             for agent in agents::all(&cfg) {
                 if agent.path.is_none() {
@@ -320,7 +344,7 @@ fn real_main(cli: Cli) -> Result<()> {
             ui::ok(&format!("pinned for tonight: {text}"));
             Ok(())
         }
-        Cmd::Report { night } => {
+        Cmd::Report { night, json } => {
             let dir = latest_night(&cfg, night)?;
             let report = dir.join("REPORT.md");
             if !report.is_file() {
@@ -329,7 +353,15 @@ fn real_main(cli: Cli) -> Result<()> {
                     dir.display()
                 );
             }
-            print!("{}", std::fs::read_to_string(report)?);
+            let text = std::fs::read_to_string(report)?;
+            if json {
+                ui::safe_println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report_json(&dir, &text))?
+                );
+            } else {
+                print!("{text}");
+            }
             Ok(())
         }
         Cmd::Replay { night, seconds } => {
@@ -353,6 +385,31 @@ fn real_main(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// One agent's status as JSON, for `status --json` (scripts and UIs).
+fn agent_status_json(
+    name: &str,
+    installed: bool,
+    usage: Option<&usage::Usage>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "name": name,
+        "installed": installed,
+        "left_percent": usage.and_then(|u| u.left_percent),
+        "weekly_left_percent": usage.and_then(|u| u.weekly_left_percent),
+        "resets_at": usage.and_then(|u| u.resets_at).map(|t| t.to_rfc3339()),
+        "blocked_until": usage.and_then(|u| u.blocked_until).map(|t| t.to_rfc3339()),
+        "note": usage.and_then(|u| u.note.clone()),
+    })
+}
+
+/// The morning report as JSON, for `report --json`.
+fn report_json(night: &std::path::Path, report: &str) -> serde_json::Value {
+    serde_json::json!({
+        "night": night.display().to_string(),
+        "report": report,
+    })
 }
 
 #[cfg(test)]
@@ -383,6 +440,28 @@ mod tests {
             };
             assert_help(sub, &next);
         }
+    }
+
+    #[test]
+    fn status_and_report_json_have_stable_shapes() {
+        let usage = usage::Usage {
+            left_percent: Some(42.0),
+            note: Some("resets soon".into()),
+            ..Default::default()
+        };
+        let agent = agent_status_json("claude", true, Some(&usage));
+        assert_eq!(agent["name"], "claude");
+        assert_eq!(agent["installed"], true);
+        assert_eq!(agent["left_percent"], 42.0);
+        assert_eq!(agent["weekly_left_percent"], serde_json::Value::Null);
+        assert_eq!(agent["note"], "resets soon");
+        let missing = agent_status_json("gemini", false, None);
+        assert_eq!(missing["installed"], false);
+        assert_eq!(missing["left_percent"], serde_json::Value::Null);
+
+        let report = report_json(std::path::Path::new("/tmp/2026-12-08"), "# Done\n");
+        assert_eq!(report["night"], "/tmp/2026-12-08");
+        assert_eq!(report["report"], "# Done\n");
     }
 
     #[test]

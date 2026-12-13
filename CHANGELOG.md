@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken status --json` and `sleepytoken report --json` print JSON for scripts, like `ideas --json`: each agent with whether it is installed, the percent left (5-hour and weekly), the reset and blocked-until times and its note, plus the pinned and remembered task counts; and the night folder with the text of its `REPORT.md`. The plain output is unchanged (#93).
 - A `.zst` session file is skipped when it unpacks to more than the size cap, like a plain file over the cap. Before, only the packed size was checked, so a small archive could unpack to gigabytes in memory. `sleepytoken run` also stops on `SIGTERM` or `SIGHUP` (from `kill`, `timeout`, launchd or systemd) the way it does on Ctrl-C, instead of exiting at once (#67).
 - Ideas keep long file paths and names, like `src/components/dashboard/RevenueChartWidget.tsx` or a long kebab-case or snake_case name, instead of showing them as `[redacted].tsx`. A run of 40 or more key-like characters is only hidden when it has a digit in it, as keys, base64 and commit hashes do.
 - Retry waits written without spaces, like OpenAI's `Please try again in 6m0s.`, `1m12.5s` and `250ms`, or `try again in 1h30m`, set the wake-up. Before, a unit followed straight by a digit (`h3`, `m0`) did not match, so the night waited `retry_minutes` instead.

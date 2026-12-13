@@ -184,9 +184,9 @@ next night (`sleepytoken pin "continue <folder>"`), or throw it away.
 | --- | --- |
 | `sleepytoken run [prompt]` | the night: `--until 07:30` or `--for 6h` (or `1h30m`), `--agents claude,codex`, `--max-tasks 6`, `--run-minutes 60` (longest single agent run, instead of `run_minutes`), `--reserve 20` (keep 20% for the morning on agents that report usage), `--dry-run` |
 | `sleepytoken ideas` | the ranked ideas (`--json`, `--limit`) |
-| `sleepytoken status` | every known agent, whether it is installed, and its budget |
+| `sleepytoken status` | every known agent, whether it is installed, and its budget (`--json`) |
 | `sleepytoken pin <text>` | queue something for the next night |
-| `sleepytoken report` | the latest morning report |
+| `sleepytoken report` | the latest morning report (`--json`) |
 | `sleepytoken replay` | play a night back in a few seconds (`--seconds 20`), made for screen recordings |
 | `sleepytoken init` | create a starter `~/.sleepytoken/config.toml` tailored to installed agents (`--yes` for no questions, `--force` to overwrite) |
 | `sleepytoken config` | validate and print the active configuration |
