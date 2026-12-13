@@ -352,14 +352,29 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     if !cfg.sources.skip.is_empty() {
         source_parts.push(format!("skip: {}", marked(&cfg.sources.skip)));
     }
+    // The sources skip a missing folder without a word, so say it here (#135). An `org` entry
+    // can be a file, so this checks that the path exists, not that it is a folder.
+    let found = |paths: &[String]| {
+        paths
+            .iter()
+            .map(|path| {
+                if util::expand(path).exists() {
+                    path.clone()
+                } else {
+                    format!("{path} {}", ui::amber("(not found)"))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if !cfg.sources.markdown.is_empty() {
-        source_parts.push(format!("markdown: {}", cfg.sources.markdown.join(", ")));
+        source_parts.push(format!("markdown: {}", found(&cfg.sources.markdown)));
     }
     if !cfg.sources.org.is_empty() {
-        source_parts.push(format!("org: {}", cfg.sources.org.join(", ")));
+        source_parts.push(format!("org: {}", found(&cfg.sources.org)));
     }
     if !cfg.sources.repos.is_empty() {
-        source_parts.push(format!("repos: {}", cfg.sources.repos.join(", ")));
+        source_parts.push(format!("repos: {}", found(&cfg.sources.repos)));
     }
     if !source_parts.is_empty() {
         lines.push(format!(
@@ -567,6 +582,41 @@ skip = ["markdown", "my-agent", "claude"]
         let out = ui::shown(&format_show(&cfg, None).unwrap());
         assert!(out.contains("only: markdwon (unknown source)"), "{out}");
         assert!(out.contains("skip: markdown, my-agent, claude\n"), "{out}");
+    }
+
+    #[test]
+    fn format_show_marks_missing_markdown_org_and_repos_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        std::fs::create_dir(&notes).unwrap();
+        let todo = tmp.path().join("todo.org");
+        std::fs::write(&todo, "* TODO Write a changelog generator\n").unwrap();
+        let missing = tmp.path().join("note");
+        let mut cfg = Config::default();
+        cfg.sources.markdown = vec![notes.display().to_string(), missing.display().to_string()];
+        cfg.sources.org = vec![todo.display().to_string()];
+        cfg.sources.repos = vec![tmp.path().join("cdoe").display().to_string()];
+        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        assert!(
+            out.contains(&format!(
+                "markdown: {}, {} (not found) · ",
+                notes.display(),
+                missing.display()
+            )),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!("org: {} · ", todo.display())),
+            "{out}"
+        );
+        assert!(
+            out.contains(&format!(
+                "repos: {} (not found)",
+                tmp.path().join("cdoe").display()
+            )),
+            "{out}"
+        );
+        assert_eq!(out.matches("(not found)").count(), 2, "{out}");
     }
 
     #[test]

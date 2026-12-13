@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken config` marks each `markdown`, `org` or `repos` entry that does not exist with `(not found)`, like a mistyped `~/note` for `~/notes`. Before, it showed the path as if it were read, while the sources skipped it without a word (#135).
 - `sleepytoken config` marks an `[agents.<name>]` table that does nothing with `(unknown agent, no command)`: a mistyped built-in like `[agents.gemeni]`, or a custom agent without a `command`. Before, it showed the table as applied while the night ignored it (#134).
 - A custom agent whose command starts with `~/`, like `command = ["~/bin/my-agent", "{prompt}"]`, is found and runs, like `~` everywhere else in the config. Before, `status` showed it as `not installed` and the night skipped it (#103).
 - Bear: only notes changed in the last four months (120 days) are read, as the README says and as for Apple Notes. Before, an open box in a note from years ago was still listed (#95).
