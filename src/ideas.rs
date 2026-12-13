@@ -86,16 +86,31 @@ pub fn redact(text: &str) -> String {
             r"AIza[0-9A-Za-z_\-]{30,}",
             r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}",
             r"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+",
-            r"[A-Za-z0-9+/=_\-]{40,}",
             r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}",
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
         .collect()
     });
+    // A long run of key-like characters is a token only with a digit in it:
+    // `src/components/dashboard/RevenueChartWidget.tsx` and long kebab-case
+    // names are words, while keys, base64 and commit hashes carry digits.
+    static LONG: OnceLock<Option<Regex>> = OnceLock::new();
+    let long = LONG.get_or_init(|| Regex::new(r"[A-Za-z0-9+/=_\-]{40,}").ok());
     let mut out = text.to_string();
     for re in patterns {
         out = re.replace_all(&out, "[redacted]").into_owned();
+    }
+    if let Some(long) = long {
+        out = long
+            .replace_all(&out, |c: &regex::Captures| {
+                if c[0].bytes().any(|b| b.is_ascii_digit()) {
+                    "[redacted]".to_string()
+                } else {
+                    c[0].to_string()
+                }
+            })
+            .into_owned();
     }
     out
 }
@@ -242,6 +257,23 @@ mod tests {
         assert!(!t.contains("example.com"));
         assert!(!t.contains("xyz123"));
         assert_eq!(redact("upgrade to react@18.3.1"), "upgrade to react@18.3.1");
+    }
+
+    #[test]
+    fn long_names_without_digits_are_not_secrets() {
+        for text in [
+            "Refactor src/components/dashboard/RevenueChartWidget.tsx to hooks",
+            "rename docs/this-is-a-very-long-kebab-case-file-name.md",
+            "split handle_incoming_webhook_delivery_and_retry_queue into two",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+        for secret in [
+            "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        ] {
+            assert_eq!(redact(&format!("x {secret} y")), "x [redacted] y");
+        }
     }
 
     #[test]

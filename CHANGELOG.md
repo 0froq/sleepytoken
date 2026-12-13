@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ideas keep long file paths and names, like `src/components/dashboard/RevenueChartWidget.tsx` or a long kebab-case or snake_case name, instead of showing them as `[redacted].tsx`. A run of 40 or more key-like characters is only hidden when it has a digit in it, as keys, base64 and commit hashes do.
 - Retry waits written without spaces, like OpenAI's `Please try again in 6m0s.`, `1m12.5s` and `250ms`, or `try again in 1h30m`, set the wake-up. Before, a unit followed straight by a digit (`h3`, `m0`) did not match, so the night waited `retry_minutes` instead.
 - Codex's message after it gives up on `429 Too Many Requests`, `Try again at 2026-12-14 09:00:05 UTC.`, sets the wake-up to that time, turned into local time. Before, the date was not read, so the night waited `retry_minutes` instead. A date and time without `UTC` (or `Z`) is still left alone, as its zone is unknown.
 - Codex limit messages with a date, like `try again at Dec 14th, 2026 9:00 AM.`, set the wake-up to that time. Before, the `th` (or `st`, `nd`, `rd`) after the day kept the date from matching, so the night waited `retry_minutes` and asked again. The year Codex writes is now used instead of guessed.
