@@ -1,6 +1,6 @@
 [package]
 name = "sleepytoken"
-version = "1.0.4"
+version = "1.1.0"
 edition = "2024"
 description = "Spend the tokens you would waste. While you sleep, every coding agent you have works through the ideas in your own notes and sessions, until each usage limit runs out."
 license = "MIT"

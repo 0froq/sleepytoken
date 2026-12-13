@@ -60,7 +60,7 @@ each result is.
 A night looks like this (example):
 
 ```text
-☾ sleepytoken v1.0.4
+☾ sleepytoken v1.1.0
 until Wed 07:30 · results in ~/sleepytoken/2026-12-08
   claude   ············ no usage report · runs until claude says stop
   codex    ███████░░░░░  56% left · resets 01:40 · week 93% left
