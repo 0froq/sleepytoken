@@ -61,7 +61,11 @@ pub fn discover(cfg: &Config) -> Vec<PathBuf> {
         }
     }
     out.sort();
-    out.dedup();
+    // `~/code` and `~/Code` are one folder on a case-insensitive disk (macOS), and a link is one
+    // folder under two names: keep the first spelling of each real repository, so its TODOs are
+    // not read twice (#98).
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|repo| seen.insert(std::fs::canonicalize(repo).unwrap_or_else(|_| repo.clone())));
     out.truncate(300);
     out
 }
@@ -200,6 +204,48 @@ pub fn aider(repos: &[PathBuf], days: u32) -> (Vec<Item>, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn link_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link).is_ok();
+        #[cfg(windows)]
+        return std::os::windows::fs::symlink_dir(target, link).is_ok()
+            || Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .is_ok_and(|o| o.status.success());
+    }
+
+    #[test]
+    fn one_repository_under_two_names_is_found_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let code = tmp.path().join("code");
+        std::fs::create_dir_all(code.join("app").join(".git")).unwrap();
+        let mut names = vec![code.clone()];
+        let link = tmp.path().join("linked-code");
+        if link_dir(&code, &link) {
+            names.push(link);
+        }
+        // On a case-insensitive disk (macOS, Windows) this is the same folder too.
+        let upper = tmp.path().join("Code");
+        if upper.is_dir() {
+            names.push(upper);
+        }
+        assert!(
+            names.len() > 1,
+            "could not make a second name for the folder"
+        );
+        let list: Vec<String> = names
+            .iter()
+            .map(|n| format!("{:?}", n.display().to_string()))
+            .collect();
+        let cfg: Config =
+            toml::from_str(&format!("[sources]\nrepos = [{}]\n", list.join(", "))).unwrap();
+        let found = discover(&cfg);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
 
     #[test]
     fn active_after_committing_in_a_linked_worktree() {
