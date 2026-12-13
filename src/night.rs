@@ -104,6 +104,26 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     if opts.max_tasks == 0 {
         bail!("max_tasks must be at least 1");
     }
+    // A mistyped --agents name is reported now, not after --at has waited all evening.
+    if let Some(only) = &opts.only_agents {
+        let every = agents::all(cfg);
+        let unknown: Vec<String> = only
+            .iter()
+            .filter(|n| !every.iter().any(|a| &a.name == *n))
+            .map(|n| format!("'{n}'"))
+            .collect();
+        if !unknown.is_empty() {
+            bail!(
+                "unknown agent {} in --agents (known: {})",
+                unknown.join(", "),
+                every
+                    .iter()
+                    .map(|a| a.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
     let mut awake: Option<Awake> = None;
     let now = Local::now();
     let sched = &opts.schedule;
@@ -161,6 +181,12 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         runnable.retain(|a| only.contains(&a.name));
     }
     if runnable.is_empty() {
+        if let Some(only) = &opts.only_agents {
+            bail!(
+                "no agent in --agents is on PATH (looked for {})",
+                only.join(", ")
+            );
+        }
         bail!(
             "no coding agent found on PATH (looked for {})",
             every

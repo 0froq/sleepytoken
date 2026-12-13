@@ -1,0 +1,45 @@
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+#[test]
+fn unknown_agents_are_named_before_the_night_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join("nights");
+    // An hour or two ahead: a typo must not wait for --at before it is reported.
+    let at = (chrono::Local::now() + chrono::Duration::hours(2))
+        .format("%H:%M")
+        .to_string();
+    for args in [
+        vec!["run", "--dry-run", "--agents", "codx"],
+        vec!["run", "--dry-run", "--agents", "claude,codx,gemnii"],
+        vec!["run", "--dry-run", "--agents", ""],
+        vec![
+            "run", "--at", &at, "--for", "1h", "--agents", "codx", "--out",
+        ],
+    ] {
+        let mut args: Vec<&str> = args;
+        let out_arg = out.to_string_lossy().into_owned();
+        if args.last() == Some(&"--out") {
+            args.push(&out_arg);
+        }
+        let started = Instant::now();
+        let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+            .env("SLEEPYTOKEN_HOME", root.path())
+            .args(&args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains("unknown agent"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("in --agents (known: claude, codex"),
+            "{args:?}: {stderr}"
+        );
+        assert!(!stderr.contains("on PATH"), "{args:?}: {stderr}");
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{args:?} waited"
+        );
+    }
+    assert!(!out.exists(), "no night folder for a rejected run");
+}
