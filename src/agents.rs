@@ -222,6 +222,11 @@ const BUILTINS: &[Builtin] = &[
     },
 ];
 
+/// Whether `name` is one of the agents sleepytoken knows without a `command` in the config.
+pub fn is_builtin(name: &str) -> bool {
+    BUILTINS.iter().any(|b| b.name == name)
+}
+
 pub fn all(cfg: &Config) -> Vec<Agent> {
     let mut out: Vec<Agent> = BUILTINS
         .iter()
