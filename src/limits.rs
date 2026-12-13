@@ -109,28 +109,35 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let clock = re(
         &CLOCK,
-        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s+\d{4})?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?",
+        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?",
     )?;
     let c = clock.captures_iter(text).last()?;
-    let mut hour: u32 = c[3].parse().ok()?;
-    let minute: u32 = c.get(4).map_or(Some(0), |m| m.as_str().parse().ok())?;
-    match c.get(5).map(|m| m.as_str().to_ascii_lowercase()) {
+    let mut hour: u32 = c[4].parse().ok()?;
+    let minute: u32 = c.get(5).map_or(Some(0), |m| m.as_str().parse().ok())?;
+    match c.get(6).map(|m| m.as_str().to_ascii_lowercase()) {
         Some(ampm) if ampm.starts_with('p') && hour < 12 => hour += 12,
         Some(ampm) if ampm.starts_with('a') && hour == 12 => hour = 0,
         Some(_) => {}
-        None if c.get(4).is_none() => return None,
+        None if c.get(5).is_none() => return None,
         None => {}
     }
     let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
     if let (Some(mon), Some(day)) = (c.get(1), c.get(2)) {
         let month = month_number(mon.as_str())?;
         let day: u32 = day.as_str().parse().ok()?;
-        let mut year = now.year();
-        let mut date = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
-        if date < now.date_naive() - Duration::days(1) {
-            year += 1;
-            date = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
-        }
+        // Codex writes the year (`Dec 14th, 2026 9:00 AM`); without one, a
+        // date that has passed is next year's.
+        let date = match c.get(3) {
+            Some(year) => chrono::NaiveDate::from_ymd_opt(year.as_str().parse().ok()?, month, day)?,
+            None => {
+                let date = chrono::NaiveDate::from_ymd_opt(now.year(), month, day)?;
+                if date < now.date_naive() - Duration::days(1) {
+                    chrono::NaiveDate::from_ymd_opt(now.year() + 1, month, day)?
+                } else {
+                    date
+                }
+            }
+        };
         return Local.from_local_datetime(&date.and_time(time)).earliest();
     }
     let today = Local
@@ -363,6 +370,33 @@ mod tests {
     fn dated_reset() {
         let t = parse_reset("weekly limit reached, resets Dec 11 at 9am", at(1, 0)).unwrap();
         assert_eq!(t, Local.with_ymd_and_hms(2026, 12, 11, 9, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn codex_dated_reset() {
+        // codex-rs `format_retry_timestamp`: `%b %-d{suffix}, %Y %-I:%M %p`
+        // when the reset is not today.
+        let now = Local.with_ymd_and_hms(2026, 12, 13, 22, 0, 0).unwrap();
+        for (text, want) in [
+            (
+                "You've hit your usage limit. Upgrade to Pro or try again at Dec 14th, 2026 9:00 AM.",
+                Local.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).unwrap(),
+            ),
+            (
+                "try again at Jan 1st, 2027 12:05 AM.",
+                Local.with_ymd_and_hms(2027, 1, 1, 0, 5, 0).unwrap(),
+            ),
+            (
+                "try again at Dec 22nd, 2026 3:41 PM.",
+                Local.with_ymd_and_hms(2026, 12, 22, 15, 41, 0).unwrap(),
+            ),
+            (
+                "resets Dec 23rd, 2026 at 9am",
+                Local.with_ymd_and_hms(2026, 12, 23, 9, 0, 0).unwrap(),
+            ),
+        ] {
+            assert_eq!(parse_reset(text, now), Some(want), "{text}");
+        }
     }
 
     #[test]
