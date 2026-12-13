@@ -202,6 +202,8 @@ pub fn read_tail(path: &Path, bytes: u64) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// The text of `path`, or `None` when it is larger than `max_bytes`. The cap applies to the
+/// decompressed size of a `.zst` file too: a small archive must not expand without bound.
 pub fn read_text(path: &Path, max_bytes: u64) -> Option<String> {
     let size = std::fs::metadata(path).ok()?.len();
     if size > max_bytes {
@@ -209,9 +211,17 @@ pub fn read_text(path: &Path, max_bytes: u64) -> Option<String> {
     }
     let bytes = std::fs::read(path).ok()?;
     if path.extension().is_some_and(|e| e == "zst") {
-        let mut decoder = ruzstd::decoding::StreamingDecoder::new(bytes.as_slice()).ok()?;
+        let decoder = ruzstd::decoding::StreamingDecoder::new(bytes.as_slice()).ok()?;
         let mut out = Vec::new();
-        decoder.read_to_end(&mut out).ok()?;
+        // One byte past the cap, so an oversized expansion is told apart from one that
+        // lands exactly on it.
+        decoder
+            .take(max_bytes.saturating_add(1))
+            .read_to_end(&mut out)
+            .ok()?;
+        if out.len() as u64 > max_bytes {
+            return None;
+        }
         return Some(String::from_utf8_lossy(&out).into_owned());
     }
     Some(String::from_utf8_lossy(&bytes).into_owned())
@@ -401,6 +411,27 @@ mod tests {
             std::fs::write(&cmd, &text).unwrap();
             assert_eq!(launcher(&cmd), [cmd.display().to_string()], "{text}");
         }
+    }
+
+    #[test]
+    fn zstd_expansion_is_capped_at_max_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("session.jsonl.zst");
+        let text = "a".repeat(1024 * 1024);
+        let packed = ruzstd::encoding::compress_to_vec(
+            text.as_bytes(),
+            ruzstd::encoding::CompressionLevel::Fastest,
+        );
+        assert!(packed.len() < 4096, "fixture should compress small");
+        std::fs::write(&path, &packed).unwrap();
+
+        // The archive is tiny, but it expands past a 4 KiB cap.
+        assert_eq!(read_text(&path, 4096), None);
+        // At exactly the expanded size it still reads.
+        assert_eq!(
+            read_text(&path, text.len() as u64).as_deref(),
+            Some(text.as_str())
+        );
     }
 
     #[test]

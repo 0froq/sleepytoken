@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A `.zst` session file is skipped when it unpacks to more than the size cap, like a plain file over the cap. Before, only the packed size was checked, so a small archive could unpack to gigabytes in memory. `sleepytoken run` also stops on `SIGTERM` or `SIGHUP` (from `kill`, `timeout`, launchd or systemd) the way it does on Ctrl-C, instead of exiting at once (#67).
 - Ideas keep long file paths and names, like `src/components/dashboard/RevenueChartWidget.tsx` or a long kebab-case or snake_case name, instead of showing them as `[redacted].tsx`. A run of 40 or more key-like characters is only hidden when it has a digit in it, as keys, base64 and commit hashes do.
 - Retry waits written without spaces, like OpenAI's `Please try again in 6m0s.`, `1m12.5s` and `250ms`, or `try again in 1h30m`, set the wake-up. Before, a unit followed straight by a digit (`h3`, `m0`) did not match, so the night waited `retry_minutes` instead.
 - Codex's message after it gives up on `429 Too Many Requests`, `Try again at 2026-12-14 09:00:05 UTC.`, sets the wake-up to that time, turned into local time. Before, the date was not read, so the night waited `retry_minutes` instead. A date and time without `UTC` (or `Z`) is still left alone, as its zone is unknown.
