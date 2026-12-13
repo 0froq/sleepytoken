@@ -174,6 +174,21 @@ fn after_list_marker(line: &str) -> Option<&str> {
     rest.starts_with([' ', '\t']).then(|| rest.trim_start())
 }
 
+/// What follows a Logseq task marker from `markers` (`TODO Write the post`): the marker in
+/// capitals, as Logseq writes it, then a space.
+fn logseq_marker<'a>(rest: &'a str, markers: &[&str]) -> Option<&'a str> {
+    markers.iter().find_map(|m| {
+        rest.strip_prefix(m)
+            .filter(|after| after.starts_with([' ', '\t']))
+    })
+}
+
+/// The text of an open Logseq task: a block that starts with `TODO`, `DOING`, `LATER`, `NOW` or
+/// `WAITING`, the markers Logseq gives a task until it is `DONE` or `CANCELED`.
+fn logseq_open_task(rest: &str) -> Option<&str> {
+    logseq_marker(rest, &["TODO", "DOING", "LATER", "NOW", "WAITING"])
+}
+
 pub fn lines_with_ideas(
     body: &str,
     source: &str,
@@ -239,11 +254,20 @@ pub fn lines_with_ideas(
         }
         let item = after_list_marker(line);
         let unchecked = item
-            .and_then(|rest| rest.strip_prefix("[ ]"))
+            .and_then(|rest| {
+                // A short Logseq task is left to the line rules below, so it
+                // still counts under a heading like `# TODO`, as before.
+                rest.strip_prefix("[ ]")
+                    .or_else(|| logseq_open_task(rest).filter(|t| t.trim().len() >= 8))
+            })
             .map(str::trim);
-        // `[-]` is a cancelled task (Obsidian): closed, like a checked box (#94).
+        // `[-]` is a cancelled task (Obsidian): closed, like a checked box (#94). Logseq's `DONE`
+        // and `CANCELED` blocks are closed the same way.
         let checked = item.is_some_and(|rest| {
-            rest.starts_with("[x]") || rest.starts_with("[X]") || rest.starts_with("[-]")
+            rest.starts_with("[x]")
+                || rest.starts_with("[X]")
+                || rest.starts_with("[-]")
+                || logseq_marker(rest, &["DONE", "CANCELED", "CANCELLED"]).is_some()
         });
         let list_item = item.is_some() && !checked;
         let weight = match unchecked {
@@ -341,6 +365,41 @@ mod tests {
         assert_eq!(after_list_marker("12. next"), Some("next"));
         assert_eq!(after_list_marker("---"), None);
         assert_eq!(after_list_marker("2026.12 was a year"), None);
+    }
+
+    #[test]
+    fn logseq_task_markers_are_open_and_closed_tasks() {
+        let body = "- TODO Build a tool that renames screenshots by content\n- LATER Write a post about the night runner\n- NOW Record the demo video\n\t- DOING Port the parser to Rust\n- WAITING Hear back about the API access\n- DONE Ship the old landing page redesign\n- CANCELED Rewrite everything in Go\n- TODO: plain marker line stays an idea line\n- Todo list for the trip, written as prose\n- TODOS are not a marker here at all\n";
+        let items = lines_with_ideas(
+            body,
+            "markdown",
+            "journals/2026_12_13.md",
+            Local::now(),
+            None,
+        );
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Build a tool that renames screenshots by content",
+                "Write a post about the night runner",
+                "Record the demo video",
+                "Port the parser to Rust",
+                "Hear back about the API access",
+                "- TODO: plain marker line stays an idea line",
+            ]
+        );
+        assert_eq!(items[0].weight, 3.0);
+        // Under an idea heading, a short task is listed as the line it was.
+        let items = lines_with_ideas(
+            "# TODO\n- TODO Fix bug\n",
+            "markdown",
+            "n.md",
+            Local::now(),
+            None,
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].text, "(under \"TODO\") - TODO Fix bug");
     }
 
     #[test]
