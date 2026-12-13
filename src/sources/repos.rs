@@ -66,8 +66,21 @@ pub fn discover(cfg: &Config) -> Vec<PathBuf> {
     out
 }
 
-fn active(repo: &Path, days: u32) -> bool {
+fn git_dir(repo: &Path) -> Option<PathBuf> {
     let git = repo.join(".git");
+    if !git.is_file() {
+        return Some(git);
+    }
+    // A linked worktree's .git file can point to an absolute or relative directory.
+    let pointer = util::read_text(&git, 64 * 1024)?;
+    let path = pointer.lines().next()?.strip_prefix("gitdir: ")?;
+    (!path.is_empty()).then(|| repo.join(path))
+}
+
+fn active(repo: &Path, days: u32) -> bool {
+    let Some(git) = git_dir(repo) else {
+        return false;
+    };
     ["index", "HEAD", "FETCH_HEAD"]
         .iter()
         .any(|f| util::modified_within(&git.join(f), days))
@@ -115,7 +128,9 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
         ) else {
             continue;
         };
-        let when = util::mtime(&repo.join(".git/index")).unwrap_or_else(Local::now);
+        let when = git_dir(repo)
+            .and_then(|git| util::mtime(&git.join("index")))
+            .unwrap_or_else(Local::now);
         for line in out.stdout.lines().take(15) {
             let mut parts = line.splitn(3, ':');
             let (Some(file), Some(num), Some(text)) = (parts.next(), parts.next(), parts.next())
@@ -180,4 +195,51 @@ pub fn aider(repos: &[PathBuf], days: u32) -> (Vec<Item>, usize) {
         }
     }
     (items, found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_after_committing_in_a_linked_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("main repo");
+        let worktree = tmp.path().join("linked tree");
+        let git = |dir: &Path, args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        git(tmp.path(), &["init", "main repo"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "initial"]);
+        git(&repo, &["worktree", "add", "-b", "topic", "../linked tree"]);
+        git(&worktree, &["commit", "--allow-empty", "-m", "change"]);
+
+        assert!(active(&repo, 1));
+        assert!(active(&worktree, 1));
+    }
+
+    #[test]
+    fn relative_gitdir_is_resolved_from_the_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("tree");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(tmp.path().join("index"), "").unwrap();
+        std::fs::write(repo.join(".git"), "gitdir: ..\r\n").unwrap();
+        assert!(active(&repo, 1));
+
+        std::fs::write(repo.join("HEAD"), "").unwrap();
+        std::fs::write(repo.join(".git"), "gitdir: \n").unwrap();
+        assert!(!active(&repo, 1));
+    }
 }

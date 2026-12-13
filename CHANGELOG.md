@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `ideas` now reads TODO and FIXME comments in active linked Git worktrees. Before, it counted those worktrees as repositories but skipped their comments (#97).
 - `sleepytoken config` marks each `markdown`, `org` or `repos` entry that does not exist with `(not found)`, like a mistyped `~/note` for `~/notes`. Before, it showed the path as if it were read, while the sources skipped it without a word (#135).
 - `sleepytoken config` marks an `[agents.<name>]` table that does nothing with `(unknown agent, no command)`: a mistyped built-in like `[agents.gemeni]`, or a custom agent without a `command`. Before, it showed the table as applied while the night ignored it (#134).
 - A custom agent whose command starts with `~/`, like `command = ["~/bin/my-agent", "{prompt}"]`, is found and runs, like `~` everywhere else in the config. Before, `status` showed it as `not installed` and the night skipped it (#103).
