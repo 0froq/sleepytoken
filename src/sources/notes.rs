@@ -97,6 +97,13 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
+                // The graph itself can be named logseq too. Only its internal folder holds backups.
+                if name == "logseq"
+                    && e.file_type().is_dir()
+                    && e.path().join("config.edn").is_file()
+                {
+                    return false;
+                }
                 let project = e.depth() > 0
                     && e.file_type().is_dir()
                     && [
@@ -388,6 +395,27 @@ mod tests {
         assert_eq!(note_dirs(&cfg).len(), 1);
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!((items.len(), files), (1, 1));
+    }
+
+    #[test]
+    fn logseq_backups_do_not_count_as_notes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let graph = tmp.path().join("logseq");
+        let internal = graph.join("logseq");
+        let page = graph.join("pages/ideas.md");
+        std::fs::create_dir_all(graph.join("pages")).unwrap();
+        std::fs::create_dir_all(internal.join("bak/pages/ideas")).unwrap();
+        std::fs::create_dir_all(internal.join("version-files/base/pages")).unwrap();
+        std::fs::write(internal.join("config.edn"), "").unwrap();
+        std::fs::write(&page, "- [ ] Build a tiny menu bar token meter\n").unwrap();
+        std::fs::copy(&page, internal.join("bak/pages/ideas/backup.md")).unwrap();
+        std::fs::copy(&page, internal.join("version-files/base/pages/ideas.md")).unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(graph.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert_eq!(items[0].location, format!("{}:1", util::tilde(&page)));
     }
 
     #[test]
