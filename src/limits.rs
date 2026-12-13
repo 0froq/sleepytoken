@@ -98,7 +98,7 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let within = re(
         &IN,
-        r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|wait)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)",
+        r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|wait|pausing [^.\n]{0,40}?\bfor)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)",
     )?;
     if let Some(c) = within.captures_iter(text).last() {
         // `[a-z]+` stops at a digit, so Go-style spans like `1h30m`, `6m0s`
@@ -409,6 +409,24 @@ mod tests {
         assert_eq!(t, at(0, 30) + Duration::days(1));
         let t = parse_reset("try again at 3:05 PM", at(1, 0)).unwrap();
         assert_eq!(t, at(15, 5));
+    }
+
+    #[test]
+    fn copilot_pause_sets_the_wait() {
+        // Copilot CLI's rate-limit line, as matched in `copilot_rate_limit_messages_are_limits`.
+        let now = at(1, 0);
+        let t = parse_reset(
+            "Rate limited. Pausing 2 pending messages for 5 minutes before continuing.",
+            now,
+        );
+        assert_eq!(t, Some(now + Duration::minutes(5)));
+        let t = parse_reset(
+            "Rate limited. Pausing 1 pending message for 30 seconds before continuing.",
+            now,
+        );
+        assert_eq!(t, Some(now + Duration::seconds(30)));
+        // "for" alone, without the pause, is not a wait.
+        assert_eq!(parse_reset("Ran the tests for 5 minutes.", now), None);
     }
 
     #[test]

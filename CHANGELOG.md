@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Repositories reachable under two names, like `~/code` and `~/Code` on macOS, or through a link, are found once, so each TODO comment counts as one mention instead of two (#98).
+- Copilot's limit line, `Rate limited. Pausing 2 pending messages for 5 minutes before continuing.`, sets the wake-up five minutes on. Before, the wait was not read, so the night waited `retry_minutes` instead. `for` without the pause, as in `Ran the tests for 5 minutes.`, is still not a wait (#198 by @cykaan).
 - `run --for 1h --until 07:00` fails with `the argument '--for <DURATION>' cannot be used with '--until <UNTIL>'`. Before, `--until` was dropped without a word and the night ran for the `--for` duration. `--for` with `wake` in the config still runs for the duration (#197 by @cykaan).
 - `run --agents codx` fails with `unknown agent 'codx' in --agents (known: claude, codex, …)` before the night starts, so a typo no longer waits out `--at` first. Before, it said `no coding agent found on PATH (looked for claude, codex, …)`, as if no agent were installed. An `--agents` list of known agents that are all missing says `no agent in --agents is on PATH` (#196 by @cykaan).
 - `sleepytoken status --json` and `sleepytoken report --json` print JSON for scripts, like `ideas --json`: each agent with whether it is installed, the percent left (5-hour and weekly), the reset and blocked-until times and its note, plus the pinned and remembered task counts; and the night folder with the text of its `REPORT.md`. The plain output is unchanged (#93).
