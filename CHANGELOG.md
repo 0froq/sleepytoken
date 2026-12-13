@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: lines inside an Obsidian comment (`%% ... %%`) or an HTML comment (`<!-- ... -->`), on one line or across several, are skipped, as neither is shown in the note. Before, a `- [ ]` box or an `Idea:` line in a comment block was listed as an idea, with the closing `%%` glued on. A `%%` or `<!--` inside a fenced block (its info string included) or in front matter opens nothing, and Apple Notes, which are plain text, keep both as written.
 - Markdown notes: Logseq tasks are read. A block that starts with `TODO`, `DOING`, `LATER`, `NOW` or `WAITING`, like `- TODO Write the post about the night runner`, is an open task, as a `- [ ]` box is; `DONE` and `CANCELED` blocks are closed. Before, only `- [ ]` boxes and `TODO:` lines with a colon were read, so a Logseq journal's tasks were never seen.
 - Markdown notes: unchecked tasks and `Idea:` lines inside blockquotes and Obsidian callouts now appear in `sleepytoken ideas` (#128).
 - Markdown notes skip Logseq's internal `logseq/` folder when it contains `config.edn`. Copies in `bak/` and `version-files/` no longer inflate mention counts or bring back completed tasks (#96).

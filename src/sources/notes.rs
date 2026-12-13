@@ -6,7 +6,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
 use walkdir::WalkDir;
 
-use super::{Item, lines_with_ideas};
+use super::{Item, lines_with_ideas, plain_lines_with_ideas};
 use crate::config::Config;
 use crate::util;
 
@@ -233,7 +233,7 @@ JSON.stringify(out);"#;
             .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
             .map(|d| d.with_timezone(&Local))
             .unwrap_or_else(Local::now);
-        items.extend(lines_with_ideas(
+        items.extend(plain_lines_with_ideas(
             body,
             "Apple Notes",
             &format!("Apple Notes: {title}"),
