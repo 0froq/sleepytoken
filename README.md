@@ -87,7 +87,7 @@ until Wed 07:30 · results in ~/sleepytoken/2026-12-08
 ## Quick start
 
 ```sh
-brew install erkamyaman/tap/sleepytoken   # or: npm install -g sleepytoken, cargo install sleepytoken
+brew install sleepytoken   # or: npm install -g sleepytoken, cargo install sleepytoken
 sleepytoken status             # which agents you have, and how much is left
 sleepytoken ideas              # what it would pick from, ranked
 sleepytoken run --until 07:30  # go to sleep
