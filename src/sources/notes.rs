@@ -161,8 +161,16 @@ pub fn bear() -> Option<(Vec<Item>, usize)> {
         ]),
         Duration::from_secs(20),
     )?;
-    let rows: Vec<Value> = serde_json::from_str(&out.stdout).ok()?;
+    parse_bear_rows(&out.stdout, Local::now())
+}
+
+/// Bear notes, as `sqlite3 -json` prints them, changed in the last 120 days: the same window as
+/// Apple Notes and what the README says (#95). Bear stores dates as seconds since 2001-01-01.
+fn parse_bear_rows(raw: &str, now: DateTime<Local>) -> Option<(Vec<Item>, usize)> {
+    let rows: Vec<Value> = serde_json::from_str(raw).ok()?;
+    let cutoff = now - chrono::Duration::days(120);
     let mut items = Vec::new();
+    let mut notes = 0;
     for row in &rows {
         let title = row.get("t").and_then(Value::as_str).unwrap_or("untitled");
         let body = row.get("b").and_then(Value::as_str).unwrap_or("");
@@ -170,7 +178,11 @@ pub fn bear() -> Option<(Vec<Item>, usize)> {
             .get("m")
             .and_then(Value::as_f64)
             .and_then(|s| Local.timestamp_opt(s as i64 + 978_307_200, 0).single())
-            .unwrap_or_else(Local::now);
+            .unwrap_or(now);
+        if when < cutoff {
+            continue;
+        }
+        notes += 1;
         items.extend(lines_with_ideas(
             body,
             "Bear",
@@ -179,7 +191,7 @@ pub fn bear() -> Option<(Vec<Item>, usize)> {
             None,
         ));
     }
-    Some((items, rows.len()))
+    Some((items, notes))
 }
 
 pub fn apple_notes() -> Option<(Vec<Item>, usize)> {
@@ -416,6 +428,44 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!(files, 3);
         assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn parse_bear_rows_skips_notes_older_than_four_months() {
+        let now = Local.with_ymd_and_hms(2026, 12, 12, 12, 0, 0).unwrap();
+        let bear = |t: DateTime<Local>| (t.timestamp() - 978_307_200) as f64;
+        let old = Local.with_ymd_and_hms(2025, 1, 15, 12, 0, 0).unwrap();
+        let json = serde_json::json!([
+            {
+                "t": "New ideas",
+                "b": "- [ ] Build a tiny menu bar token meter",
+                "m": bear(now - chrono::Duration::days(1))
+            },
+            {
+                "t": "Last summer",
+                "b": "- [ ] Write a changelog generator for my notes",
+                "m": bear(now - chrono::Duration::days(119))
+            },
+            {
+                "t": "Old ideas",
+                "b": "- [ ] Port my blog to a static site generator",
+                "m": bear(old)
+            }
+        ])
+        .to_string();
+
+        let (items, notes) = parse_bear_rows(&json, now).unwrap();
+        assert_eq!(notes, 2);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Build a tiny menu bar token meter",
+                "Write a changelog generator for my notes"
+            ]
+        );
+        assert_eq!(items[0].source, "Bear");
+        assert_eq!(items[0].location, "Bear: New ideas:1");
     }
 
     #[test]
