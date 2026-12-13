@@ -82,7 +82,12 @@ pub fn redact(text: &str) -> String {
             r"sk-[A-Za-z0-9_\-]{16,}",
             r"(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}",
             r"xox[abprs]-[A-Za-z0-9\-]{10,}",
-            r"AKIA[0-9A-Z]{16}",
+            // AWS access keys: long-term (AKIA) and temporary STS (ASIA).
+            r"A(?:KI|SI)A[0-9A-Z]{16}",
+            // Stripe secret and restricted keys, GitLab personal access tokens, Hugging Face tokens.
+            r"(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}",
+            r"glpat-[A-Za-z0-9_\-]{20,}",
+            r"hf_[A-Za-z0-9]{30,}",
             r"AIza[0-9A-Za-z_\-]{30,}",
             r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}",
             r"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+",
@@ -282,7 +287,13 @@ mod tests {
             "sk-abcdefghijklmnopqrstuv",
             "ghp_abcdefghijklmnopqrstuvwxyz",
             "xoxb-1234567890abc",
-            "AKIAABCDEFGHIJKLMNOP",
+            // Built from two halves, so secret scanners run on this file find no key in it.
+            concat!("AKIA", "ABCDEFGHIJKLMNOP"),
+            concat!("ASIA", "ABCDEFGHIJKLMNOP"),
+            concat!("sk_live_", "abcdefghijklmnop1234"),
+            concat!("rk_test_", "abcdefghijklmnop1234"),
+            concat!("glpat-", "abcdefghij1234567890"),
+            concat!("hf_", "abcdefghijklmnopqrstuvwxyz123456"),
             "AIzaabcdefghijklmnopqrstuvwxyz0123456",
             "Bearer abcdefghijklmnopqrstuv",
             "password: hunter2hunter2",
