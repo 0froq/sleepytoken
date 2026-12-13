@@ -316,7 +316,14 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
         cfg.save_at_percent.unwrap_or(1.0),
     ));
     if let Some(picker) = &cfg.picker {
-        lines.push(format!("  {} {picker}", ui::bold("picker")));
+        // A picker that names no agent is passed over at night: the usual order picks instead.
+        let known = agents::all(cfg).iter().any(|a| &a.name == picker);
+        let note = if known {
+            String::new()
+        } else {
+            format!(" {}", ui::amber("(unknown agent, not used)"))
+        };
+        lines.push(format!("  {} {picker}{note}", ui::bold("picker")));
     }
     if let Some(url) = &cfg.notify_url {
         let note = if crate::report::valid_notify_url(url).is_some() {
@@ -589,6 +596,23 @@ daily_requests = 0
         let cfg: Config =
             toml::from_str("notify_url = \"https://ntfy.sh/my-sleepytoken\"\n").unwrap();
         assert!(!format_show(&cfg, None).unwrap().contains("ignored"));
+    }
+
+    #[test]
+    fn format_show_marks_an_unknown_picker() {
+        let line = |toml_text: &str| -> String {
+            let cfg: Config = toml::from_str(toml_text).unwrap();
+            let out = ui::shown(&format_show(&cfg, None).unwrap());
+            out.lines()
+                .find(|l| l.contains("picker"))
+                .unwrap_or_default()
+                .to_string()
+        };
+        assert!(line("picker = \"codx\"\n").ends_with("picker codx (unknown agent, not used)"));
+        assert!(line("picker = \"codex\"\n").ends_with("picker codex"));
+        // A custom agent with a command is an agent too.
+        let custom = "picker = \"mine\"\n[agents.mine]\ncommand = [\"mine\", \"{prompt}\"]\n";
+        assert!(line(custom).ends_with("picker mine"), "{}", line(custom));
     }
 
     #[test]

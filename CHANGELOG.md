@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken config` marks a `picker` that names no agent, like a mistyped `picker = "codx"`, with `(unknown agent, not used)`. Before, it showed the name as if it were applied, while the night passed it over and let the usual order choose the agent that picks the work (#222, #227 by @cykaan).
 - `sleepytoken config` fails on `max_tasks = 0` with the same error as `sleepytoken run` (`max_tasks must be at least 1`). Before, it showed `budget 0 tasks` as if the file were fine, and the night then failed at bedtime (#215, #228 by @cykaan).
 - `retry_minutes = 0` in the config fails with `retry_minutes in config must be at least 1`, in `sleepytoken run` and `sleepytoken config`, like `run_minutes = 0`. Before, `config` showed `0m retry` as if the file were fine, and an agent that hit a limit without a reset time was asked again at once, all night (#223, #225 by @cykaan).
 - Task folder names keep accented Latin letters as plain ones, so `Çeviri dosyalarını güncelle` becomes `ceviri-dosyalarini-guncelle` instead of `eviri-dosyalar-n-g-ncelle`, and `Straße` becomes `strasse`. A title with no Latin letters still gives `task` (#218).
