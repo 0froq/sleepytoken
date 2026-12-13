@@ -275,6 +275,10 @@ pub fn run_init(path: &Path, yes: bool, force: bool) -> Result<()> {
 pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     let wake = cfg.wake.as_deref().unwrap_or("08:00");
     validate_wake(wake)?;
+    // `run` fails on this before the night (#147); say so here too instead of `budget 0 tasks`.
+    if cfg.max_tasks == Some(0) {
+        bail!("max_tasks must be at least 1");
+    }
     if cfg.run_minutes == Some(0) {
         bail!("run_minutes in config must be at least 1");
     }
@@ -514,6 +518,15 @@ mod tests {
     fn format_show_validates_wake_and_surfaces_effective_fields() {
         let bad: Config = toml::from_str("wake = \"not-a-time\"\n").unwrap();
         assert!(format_show(&bad, None).is_err());
+
+        // The same error as `run` (#147), not `budget 0 tasks`.
+        let zero: Config = toml::from_str("max_tasks = 0\n").unwrap();
+        assert_eq!(
+            format_show(&zero, None).unwrap_err().to_string(),
+            "max_tasks must be at least 1"
+        );
+        let one: Config = toml::from_str("max_tasks = 1\n").unwrap();
+        assert!(format_show(&one, None).is_ok());
 
         let zero: Config = toml::from_str("run_minutes = 0\n").unwrap();
         assert_eq!(
