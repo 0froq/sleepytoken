@@ -17,3 +17,22 @@ fn oversized_run_duration_is_a_cli_error() {
         assert!(!stderr.contains("panicked"), "{value}: {stderr}");
     }
 }
+
+#[test]
+fn for_and_until_together_is_a_usage_error() {
+    let root = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .args(["run", "--dry-run", "--for", "1h", "--until", "07:00"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Before, --until was dropped without a word and the night ran for an hour.
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--for") && stderr.contains("--until"),
+        "{stderr}"
+    );
+    assert!(stdout.is_empty(), "{stdout}");
+}

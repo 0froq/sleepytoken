@@ -64,6 +64,7 @@ enum Cmd {
         #[arg(
             long = "for",
             value_name = "DURATION",
+            conflicts_with = "until",
             help = "Run for a while instead, like 6h, 90m or 1h30m"
         )]
         for_: Option<String>,
