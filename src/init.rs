@@ -278,6 +278,9 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     if cfg.run_minutes == Some(0) {
         bail!("run_minutes in config must be at least 1");
     }
+    if cfg.retry_minutes == Some(0) {
+        bail!("retry_minutes in config must be at least 1");
+    }
 
     let path = default_config_path(explicit);
     let state = if path.is_file() {
@@ -518,6 +521,14 @@ mod tests {
             "run_minutes in config must be at least 1"
         );
         let one: Config = toml::from_str("run_minutes = 1\n").unwrap();
+        assert!(format_show(&one, None).is_ok());
+        // retry_minutes = 0 would ask a limited agent again at once, all night.
+        let zero: Config = toml::from_str("retry_minutes = 0\n").unwrap();
+        assert_eq!(
+            format_show(&zero, None).unwrap_err().to_string(),
+            "retry_minutes in config must be at least 1"
+        );
+        let one: Config = toml::from_str("retry_minutes = 1\n").unwrap();
         assert!(format_show(&one, None).is_ok());
 
         let cfg: Config = toml::from_str(

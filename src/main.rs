@@ -198,6 +198,10 @@ fn real_main(cli: Cli) -> Result<()> {
             if run_minutes.is_none() && cfg.run_minutes == Some(0) {
                 bail!("run_minutes in config must be at least 1");
             }
+            // With 0, an agent that hits a limit without a reset time is asked again at once, all night.
+            if cfg.retry_minutes == Some(0) {
+                bail!("retry_minutes in config must be at least 1");
+            }
             let now = Local::now();
             let until_eff = until.or_else(|| cfg.wake.clone());
             let sched = schedule::Schedule::resolve(

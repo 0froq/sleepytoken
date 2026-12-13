@@ -36,3 +36,28 @@ fn for_and_until_together_is_a_usage_error() {
     );
     assert!(stdout.is_empty(), "{stdout}");
 }
+
+#[test]
+fn zero_retry_minutes_in_the_config_is_rejected_before_the_night() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "retry_minutes = 0\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "run",
+            "--dry-run",
+            "--for",
+            "1h",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("retry_minutes in config must be at least 1"),
+        "{stderr}"
+    );
+}
