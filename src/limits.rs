@@ -68,6 +68,7 @@ fn re(cell: &'static OnceLock<Option<Regex>>, pattern: &str) -> Option<&'static 
 pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
     let text = last_chars(text, 3000);
     static EPOCH: OnceLock<Option<Regex>> = OnceLock::new();
+    static UTC: OnceLock<Option<Regex>> = OnceLock::new();
     static IN: OnceLock<Option<Regex>> = OnceLock::new();
     static PART: OnceLock<Option<Regex>> = OnceLock::new();
     static CLOCK: OnceLock<Option<Regex>> = OnceLock::new();
@@ -76,6 +77,23 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
     if let Some(c) = epoch.captures_iter(text).last() {
         let secs: i64 = c[1].parse().ok()?;
         return Local.timestamp_opt(secs, 0).single();
+    }
+
+    // Codex after repeated 429s: `Try again at 2026-12-14 09:00:00 UTC.`
+    let utc = re(
+        &UTC,
+        r"(?i)(?:try again at|retry at|resets? at|available at)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*(?:UTC|Z)\b",
+    )?;
+    if let Some(c) = utc.captures_iter(text).last() {
+        let date = chrono::NaiveDate::parse_from_str(&c[1], "%Y-%m-%d").ok()?;
+        let time = NaiveTime::parse_from_str(&c[2], "%H:%M:%S")
+            .or_else(|_| NaiveTime::parse_from_str(&c[2], "%H:%M"))
+            .ok()?;
+        return Some(
+            chrono::Utc
+                .from_utc_datetime(&date.and_time(time))
+                .with_timezone(&Local),
+        );
     }
 
     let within = re(
@@ -370,6 +388,22 @@ mod tests {
     fn dated_reset() {
         let t = parse_reset("weekly limit reached, resets Dec 11 at 9am", at(1, 0)).unwrap();
         assert_eq!(t, Local.with_ymd_and_hms(2026, 12, 11, 9, 0, 0).unwrap());
+    }
+
+    #[test]
+    fn codex_utc_retry_deadline() {
+        // codex-rs `terminal_error_event` after it gives up on 429s.
+        let text = "exceeded retry limit, last status: 429 Too Many Requests. Try again at 2026-12-14 09:00:05 UTC.";
+        let want = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 9, 0, 5)
+            .unwrap()
+            .with_timezone(&Local);
+        assert_eq!(parse_reset(text, at(1, 0)), Some(want));
+        // Without UTC there is no telling the zone: no guess.
+        assert_eq!(
+            parse_reset("try again at 2026-12-14 09:00:05", at(1, 0)),
+            None
+        );
     }
 
     #[test]

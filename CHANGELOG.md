@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Codex's message after it gives up on `429 Too Many Requests`, `Try again at 2026-12-14 09:00:05 UTC.`, sets the wake-up to that time, turned into local time. Before, the date was not read, so the night waited `retry_minutes` instead. A date and time without `UTC` (or `Z`) is still left alone, as its zone is unknown.
 - Codex limit messages with a date, like `try again at Dec 14th, 2026 9:00 AM.`, set the wake-up to that time. Before, the `th` (or `st`, `nd`, `rd`) after the day kept the date from matching, so the night waited `retry_minutes` and asked again. The year Codex writes is now used instead of guessed.
 - Markdown notes: lines inside an Obsidian comment (`%% ... %%`) or an HTML comment (`<!-- ... -->`), on one line or across several, are skipped, as neither is shown in the note. Before, a `- [ ]` box or an `Idea:` line in a comment block was listed as an idea, with the closing `%%` glued on. A `%%` or `<!--` inside a fenced block (its info string included) or in front matter opens nothing, and Apple Notes, which are plain text, keep both as written.
 - Markdown notes: Logseq tasks are read. A block that starts with `TODO`, `DOING`, `LATER`, `NOW` or `WAITING`, like `- TODO Write the post about the night runner`, is an open task, as a `- [ ]` box is; `DONE` and `CANCELED` blocks are closed. Before, only `- [ ]` boxes and `TODO:` lines with a colon were read, so a Logseq journal's tasks were never seen.
