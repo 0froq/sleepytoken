@@ -218,7 +218,9 @@ fn real_main(cli: Cli) -> Result<()> {
                 only_agents: agents,
                 reserve_override: reserve,
                 dry_run,
-                out: out.unwrap_or_else(|| cfg.out_dir()),
+                out: out
+                    .map(|p| util::expand(&p.to_string_lossy()))
+                    .unwrap_or_else(|| cfg.out_dir()),
                 max_tasks: max_tasks.or(cfg.max_tasks).unwrap_or(6),
                 first_pick: cfg.first_pick.unwrap_or(3),
                 picker: cfg.picker.clone(),

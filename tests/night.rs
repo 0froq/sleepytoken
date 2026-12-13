@@ -488,3 +488,39 @@ fn dry_run_with_at_reports_schedule_without_waiting() {
     assert!(stdout.contains("would wait until"), "{stdout}");
     assert!(stdout.contains("dry run"), "{stdout}");
 }
+
+#[cfg(unix)]
+#[test]
+fn the_out_flag_expands_a_tilde_like_the_config_key() {
+    let (_tmp, root, config) = setup();
+    let nights = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .env("HOME", &root)
+        .args([
+            "run",
+            "--for",
+            "3m",
+            "--agents",
+            "steady",
+            "--max-tasks",
+            "1",
+            "--out=~/nights",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(
+        std::fs::read_dir(&nights).unwrap().next().is_some(),
+        "nothing was written under $HOME/nights: {stdout}"
+    );
+    assert!(
+        !root.join("~").exists(),
+        "a directory named ~ was made instead"
+    );
+}
