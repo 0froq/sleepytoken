@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Task folder names keep accented Latin letters as plain ones, so `Çeviri dosyalarını güncelle` becomes `ceviri-dosyalarini-guncelle` instead of `eviri-dosyalar-n-g-ncelle`, and `Straße` becomes `strasse`. A title with no Latin letters still gives `task` (#218).
 - The grill step marks each answer with its source, and an answer nothing in your notes, sessions or files backs as `Source: guess`. The morning report opens with a *Guessed answers* section listing those questions per task, with what would settle each one, and the summary line says how many there are to check (`2 guesses to check`). Before, a guess read like any other answer in `GRILL.md`.
 
 ## 1.1.0 (2026-12-13)

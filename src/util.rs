@@ -265,14 +265,17 @@ pub fn run_capture(cmd: &mut Command, limit: Duration) -> Option<Output> {
 }
 
 pub fn slug(text: &str) -> String {
+    const MAX_LEN: usize = 40;
     let mut out = String::new();
     for ch in text.chars() {
         if ch.is_ascii_alphanumeric() {
             out.push(ch.to_ascii_lowercase());
+        } else if let Some(folded) = ascii_fold(ch) {
+            out.push_str(&folded[..folded.len().min(MAX_LEN - out.len())]);
         } else if !out.ends_with('-') && !out.is_empty() {
             out.push('-');
         }
-        if out.len() >= 40 {
+        if out.len() >= MAX_LEN {
             break;
         }
     }
@@ -282,6 +285,22 @@ pub fn slug(text: &str) -> String {
     } else {
         trimmed
     }
+}
+
+fn ascii_fold(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'á' | 'Á' | 'à' | 'À' | 'â' | 'Â' | 'ä' | 'Ä' => "a",
+        'ç' | 'Ç' => "c",
+        'é' | 'É' | 'è' | 'È' | 'ê' | 'Ê' => "e",
+        'ğ' | 'Ğ' => "g",
+        'í' | 'Í' | 'ı' | 'İ' => "i",
+        'ñ' | 'Ñ' => "n",
+        'ó' | 'Ó' | 'ô' | 'Ô' | 'ö' | 'Ö' => "o",
+        'ş' | 'Ş' => "s",
+        'ß' | 'ẞ' => "ss",
+        'ú' | 'Ú' | 'ü' | 'Ü' => "u",
+        _ => return None,
+    })
 }
 
 pub fn cut(text: &str, max: usize) -> String {
@@ -437,6 +456,20 @@ mod tests {
     #[test]
     fn slugs() {
         assert_eq!(slug("Build a Grok adapter!"), "build-a-grok-adapter");
+        assert_eq!(
+            slug("Çeviri dosyalarını güncelle ve öğe başlıklarını düzelt"),
+            "ceviri-dosyalarini-guncelle-ve-oge-basli"
+        );
+        assert_eq!(slug("Straße für Größen"), "strasse-fur-grossen");
+        assert_eq!(
+            slug("Ç Ğ İ Ö Ş Ü Ä ẞ Á À Â É È Ê Í Ó Ô Ú Ñ"),
+            "c-g-i-o-s-u-a-ss-a-a-a-e-e-e-i-o-o-u-n"
+        );
+        assert_eq!(slug("修复登录"), "task");
+        assert_eq!(
+            slug(&format!("{}ß", "x".repeat(39))),
+            format!("{}s", "x".repeat(39))
+        );
         assert_eq!(slug("   "), "task");
     }
 
