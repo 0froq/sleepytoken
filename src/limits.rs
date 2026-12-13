@@ -98,24 +98,28 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let within = re(
         &IN,
-        r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|wait)\s+((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,and]*)+)",
+        r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|wait)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)",
     )?;
     if let Some(c) = within.captures_iter(text).last() {
-        let part = re(
-            &PART,
-            r"(?i)(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b",
-        )?;
+        // `[a-z]+` stops at a digit, so Go-style spans like `1h30m`, `6m0s`
+        // and `1m12.5s` (OpenAI's 429s) split into their parts.
+        let part = re(&PART, r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)")?;
         // Sum in microseconds so decimals like 0.1h don't pick up float noise,
         // then round the total up to whole seconds.
         let mut micros: i64 = 0;
         for p in part.captures_iter(&c[1]) {
             let n: f64 = p[1].parse().unwrap_or(0.0);
-            let unit = p[2].to_ascii_lowercase();
-            let unit_secs = match unit.chars().next() {
-                Some('d') => 86_400.0,
-                Some('h') => 3_600.0,
-                Some('m') => 60.0,
-                _ => 1.0,
+            let unit_secs = match p[2].to_ascii_lowercase().as_str() {
+                "d" | "day" | "days" => 86_400.0,
+                "h" | "hr" | "hrs" | "hour" | "hours" => 3_600.0,
+                "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+                "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
+                "ms" => 0.001,
+                // `try again in 3 files`: not a span.
+                _ => {
+                    micros = 0;
+                    break;
+                }
             };
             micros = micros.saturating_add((n * unit_secs * 1e6).round() as i64);
         }
@@ -368,6 +372,29 @@ mod tests {
         assert_eq!(t, now + Duration::seconds(90));
         let t = parse_reset("it will fully refresh in 4 hours, 58 minutes.", now).unwrap();
         assert_eq!(t, now + Duration::minutes(4 * 60 + 58));
+    }
+
+    #[test]
+    fn compact_spans() {
+        let now = at(1, 0);
+        for (text, secs) in [
+            (
+                "Rate limit reached for gpt-5 in organization org-x. Please try again in 6m0s.",
+                360,
+            ),
+            ("Please try again in 1m12.5s.", 73),
+            ("Please try again in 250ms.", 1),
+            ("usage limit reached, try again in 1h30m", 5400),
+            ("resets in 4h12m", 15_120),
+        ] {
+            assert_eq!(
+                parse_reset(text, now),
+                Some(now + Duration::seconds(secs)),
+                "{text}"
+            );
+        }
+        // A number and a word that is not a unit is not a span.
+        assert_eq!(parse_reset("wait 5 more minutes", now), None);
     }
 
     #[test]

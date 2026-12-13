@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Retry waits written without spaces, like OpenAI's `Please try again in 6m0s.`, `1m12.5s` and `250ms`, or `try again in 1h30m`, set the wake-up. Before, a unit followed straight by a digit (`h3`, `m0`) did not match, so the night waited `retry_minutes` instead.
 - Codex's message after it gives up on `429 Too Many Requests`, `Try again at 2026-12-14 09:00:05 UTC.`, sets the wake-up to that time, turned into local time. Before, the date was not read, so the night waited `retry_minutes` instead. A date and time without `UTC` (or `Z`) is still left alone, as its zone is unknown.
 - Codex limit messages with a date, like `try again at Dec 14th, 2026 9:00 AM.`, set the wake-up to that time. Before, the `th` (or `st`, `nd`, `rd`) after the day kept the date from matching, so the night waited `retry_minutes` and asked again. The year Codex writes is now used instead of guessed.
 - Markdown notes: lines inside an Obsidian comment (`%% ... %%`) or an HTML comment (`<!-- ... -->`), on one line or across several, are skipped, as neither is shown in the note. Before, a `- [ ]` box or an `Idea:` line in a comment block was listed as an idea, with the closing `%%` glued on. A `%%` or `<!--` inside a fenced block (its info string included) or in front matter opens nothing, and Apple Notes, which are plain text, keep both as written.
