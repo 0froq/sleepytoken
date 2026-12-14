@@ -80,38 +80,26 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     // Codex after repeated 429s: `Try again at 2026-12-14 09:00:00 UTC.` Tools that print a
     // JavaScript date write it as `2026-12-14T09:00:00.000Z`, and some give the zone as an
-    // offset, `+03:00`.
+    // offset, `+03:00` or `UTC+03:00`.
     let utc = re(
         &UTC,
-        r"(?i)(?:try again at|retry at|resets? at|available at)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(UTC|Z|[+-]\d{2}:?\d{2})\b",
+        r"(?i)(?:(?:try again|retry) (?:at|after)|resets? at|available at)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:(?:UTC)?([+-][0-9]{2}:?[0-9]{2})|UTC|Z)\b",
     )?;
-    if let Some(c) = utc.captures_iter(text).last() {
-        let date = chrono::NaiveDate::parse_from_str(&c[1], "%Y-%m-%d").ok()?;
-        let time = NaiveTime::parse_from_str(&c[2], "%H:%M:%S%.f")
-            .or_else(|_| NaiveTime::parse_from_str(&c[2], "%H:%M"))
-            .ok()?;
-        let zone = &c[3];
-        let offset = if zone.eq_ignore_ascii_case("utc") || zone.eq_ignore_ascii_case("z") {
-            0
-        } else {
-            let digits = zone[1..].replace(':', "");
-            let hours: i32 = digits[..2].parse().ok()?;
-            let minutes: i32 = digits[2..].parse().ok()?;
-            let secs = hours * 3600 + minutes * 60;
-            if zone.starts_with('-') { -secs } else { secs }
-        };
-        let zone = chrono::FixedOffset::east_opt(offset)?;
-        return zone
-            .from_local_datetime(&date.and_time(time))
-            .single()
-            .map(|t| t.with_timezone(&Local));
+    // Only a later, valid wait can supersede the last valid dated deadline.
+    let mut reset = None;
+    let mut remaining = text;
+    for c in utc.captures_iter(text) {
+        if let Some(deadline) = dated_deadline(&c) {
+            reset = Some(deadline);
+            remaining = &text[c.get(0)?.end()..];
+        }
     }
 
     let within = re(
         &IN,
         r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|retry after|try again after|wait|pausing [^.\n]{0,40}?\bfor)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)",
     )?;
-    if let Some(c) = within.captures_iter(text).last() {
+    for c in within.captures_iter(remaining) {
         // `[a-z]+` stops at a digit, so Go-style spans like `1h30m`, `6m0s`
         // and `1m12.5s` (OpenAI's 429s) split into their parts.
         let part = re(&PART, r"(?i)(\d+(?:\.\d+)?)\s*([a-z]+)")?;
@@ -136,8 +124,13 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         }
         if micros > 0 {
             let secs = (micros - 1) / 1_000_000 + 1;
-            return Duration::try_seconds(secs).and_then(|d| now.checked_add_signed(d));
+            if let Some(at) = Duration::try_seconds(secs).and_then(|d| now.checked_add_signed(d)) {
+                reset = Some(at);
+            }
         }
+    }
+    if reset.is_some() {
+        return reset;
     }
 
     let clock = re(
@@ -166,6 +159,20 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         Some(tz) => clock_reset(&tz, &c, time, now),
         None => clock_reset(&Local, &c, time, now),
     }
+}
+
+fn dated_deadline(c: &regex::Captures) -> Option<DateTime<Local>> {
+    let date = chrono::NaiveDate::parse_from_str(&c[1], "%Y-%m-%d").ok()?;
+    let time = NaiveTime::parse_from_str(&c[2], "%H:%M:%S%.f")
+        .or_else(|_| NaiveTime::parse_from_str(&c[2], "%H:%M"))
+        .ok()?;
+    let zone = match c.get(3) {
+        Some(offset) => offset.as_str().parse::<chrono::FixedOffset>().ok()?,
+        None => chrono::FixedOffset::east_opt(0)?,
+    };
+    zone.from_local_datetime(&date.and_time(time))
+        .single()
+        .map(|t| t.with_timezone(&Local))
 }
 
 /// The reset time a `CLOCK` match names, read as a time in `tz`.
@@ -487,6 +494,14 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
         assert_eq!(parse_reset(text, at(1, 0)), Some(want));
+        assert_eq!(
+            parse_reset("Please retry after 2026-12-14T09:00:05Z.", at(1, 0)),
+            Some(want)
+        );
+        assert_eq!(
+            parse_reset("try again after 2026-12-14 09:00:05 UTC", at(1, 0)),
+            Some(want)
+        );
         // A JavaScript date, and a deadline with its offset.
         assert_eq!(
             parse_reset(
@@ -505,6 +520,23 @@ mod tests {
         assert_eq!(
             parse_reset("retry at 2026-12-14 04:00:05 -0500", at(1, 0)),
             Some(want)
+        );
+        for text in [
+            "retry after 2026-12-14 12:00:05 UTC+03:00",
+            "try again after 2026-12-14 04:00:05 UTC-05:00",
+            "retry after 6 seconds\ntry again after 2026-12-14T09:00:05Z",
+            "retry at 2026-12-14T09:00:05Z\nretry after 2026-02-30T09:00:05Z",
+            "retry at 2026-12-14T09:00:05Z\nretry after 2026-12-14T25:00:05Z",
+        ] {
+            assert_eq!(parse_reset(text, at(1, 0)), Some(want), "{text}");
+        }
+        let now = at(1, 0);
+        assert_eq!(
+            parse_reset(
+                "retry after 2026-12-14T09:00:05Z\nretry after 6 seconds",
+                now
+            ),
+            Some(now + Duration::seconds(6))
         );
         // Without UTC there is no telling the zone: no guess.
         assert_eq!(
