@@ -433,10 +433,16 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
             {
                 notes.push(format!("sessions: {}", sessions.join(", ")));
             }
+            let mut invalid_patterns = Vec::new();
             if let Some(patterns) = &over.limit_patterns
                 && !patterns.is_empty()
             {
                 notes.push(format!("{} limit pattern(s)", patterns.len()));
+                for pat in patterns {
+                    if regex::Regex::new(pat).is_err() {
+                        invalid_patterns.push(pat.as_str());
+                    }
+                }
             }
             // `agents::all` drops a table that is neither a built-in agent nor has a command, so
             // say so instead of showing it as applied (#134).
@@ -445,6 +451,9 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
             let mut shown = Vec::new();
             if !notes.is_empty() {
                 shown.push(ui::dim(&notes.join(" · ")));
+            }
+            for pat in invalid_patterns {
+                shown.push(ui::amber(&format!("(not a valid regex: {pat})")));
             }
             if ignored {
                 shown.push(ui::amber("(unknown agent, no command)"));
@@ -718,6 +727,32 @@ command = ["my-agent", "--prompt", "{prompt}"]
         );
         assert!(line("gemini").ends_with("reserve 10%"), "{out}");
         assert!(line("my-agent").ends_with("custom command"), "{out}");
+    }
+
+    #[test]
+    fn format_show_marks_invalid_limit_patterns_as_not_a_valid_regex() {
+        let cfg: Config = toml::from_str(
+            r#"
+[agents.fake]
+command = ["sh", "-c", "echo hi", "{prompt}"]
+limit_patterns = ["out of tokens", "no juice left (plan: free"]
+"#,
+        )
+        .unwrap();
+        let out = format_show(&cfg, None).unwrap();
+        let fake_line = out
+            .lines()
+            .find(|l| l.trim_start().starts_with("fake"))
+            .expect("fake line");
+        assert!(fake_line.contains("2 limit pattern(s)"), "{out}");
+        assert!(
+            fake_line.contains("(not a valid regex: no juice left (plan: free)"),
+            "{out}"
+        );
+        assert!(
+            !fake_line.contains("(not a valid regex: out of tokens)"),
+            "{out}"
+        );
     }
 
     #[test]
