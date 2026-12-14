@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: a Logseq `SCHEDULED:` or `DEADLINE:` line, or a `:LOGBOOK:` drawer, under a task is no longer glued onto the task text. Before, the idea that is ranked and sent to the picking agent ended with `SCHEDULED: <2026-12-14 Mon>` or `:LOGBOOK: CLOCK: [...]`. A plain continuation line is still part of the task (#200, #255 by @luciertanner).
 - Markdown notes: a Logseq block property under a task, like `id:: 6571a2b3-...` or `collapsed:: true`, is no longer glued onto the task text. Before, the idea that is ranked and sent to the picking agent ended with a UUID or `collapsed:: true`. A line that only has `::` later on, like `see the Foo::bar docs`, is still part of the task (#201, #254 by @luciertanner).
 - Markdown notes: a Logseq priority right after a task marker, like `TODO [#A] Add a weekly digest`, is dropped from the idea text, and the 8 character minimum for a Logseq task is counted without it. Before, `[#A]` stayed at the start of the text that is ranked and sent to the picking agent, and the same task read differently when its priority changed (#202, #253 by @luciertanner).
 - Markdown notes: the dates and priority an Obsidian Tasks task carries at the end of its line (`📅 2026-12-18`, `⏳`, `🛫` and `➕` with a date, and `🔺 ⏫ 🔼 🔽 ⏬`) are dropped from the idea text. Before, they stayed in the text that is ranked and sent to the picking agent, and the same task read differently each time it was rescheduled. Other emoji stay (#206, #252 by @luciertanner).

@@ -328,6 +328,23 @@ fn logseq_property(line: &str) -> bool {
         && (after.is_empty() || after.starts_with([' ', '\t']))
 }
 
+/// A line Logseq adds under a block that is not part of the task: a planning line (`SCHEDULED:
+/// <2026-12-14 Mon>`, `DEADLINE: <...>`) or a drawer line (`:LOGBOOK:`, `:PROPERTIES:`, `:END:`).
+/// The `CLOCK:` lines inside a drawer are never reached, since the drawer line comes first.
+fn logseq_planning(line: &str) -> bool {
+    if line.starts_with("SCHEDULED:") || line.starts_with("DEADLINE:") {
+        return true;
+    }
+    line.strip_prefix(':')
+        .and_then(|rest| rest.strip_suffix(':'))
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        })
+}
+
 pub fn lines_with_ideas(
     body: &str,
     source: &str,
@@ -491,6 +508,7 @@ fn ideas_in_lines(
                 || thematic_break(next)
                 || after_list_marker(next).is_some()
                 || logseq_property(next)
+                || logseq_planning(next)
                 || code_fence(next).is_some()
                 || ideas::starts_like_idea(next)
             {
@@ -710,6 +728,26 @@ mod tests {
                 "Build a tiny menu bar token meter",
                 "Write a post about the night runner",
                 "Port the notes parser to Rust see the Foo::bar docs",
+            ]
+        );
+        // Planning and drawer lines under a task are not part of it (#200). A plain continuation
+        // line, or one that only mentions a keyword, still is.
+        let body = "- DOING Port the notes parser to Rust\n  :LOGBOOK:\n  CLOCK: [2026-12-13 Sun 10:02:11]\n  :END:\n- TODO Write the release notes for the beta\n  SCHEDULED: <2026-12-14 Mon>\n- LATER Add a weekly digest of finished tasks\n  DEADLINE: <2026-12-18 Fri>\n- NOW Record the demo video at night\n  with the new theme, scheduled: for Friday\n";
+        let items = lines_with_ideas(
+            body,
+            "markdown",
+            "journals/2026_12_13.md",
+            Local::now(),
+            None,
+        );
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Port the notes parser to Rust",
+                "Write the release notes for the beta",
+                "Add a weekly digest of finished tasks",
+                "Record the demo video at night with the new theme, scheduled: for Friday",
             ]
         );
         // Under an idea heading, a short task is listed as the line it was.
