@@ -191,6 +191,18 @@ fn after_list_marker(line: &str) -> Option<&str> {
     rest.starts_with([' ', '\t']).then(|| rest.trim_start())
 }
 
+/// A list item's text without a one-character status box in front, like Obsidian's `[/]`, `[>]`
+/// or `[!]`. A link or note in brackets, like `[[Page]]` or `[draft]`, stays.
+fn without_status_box(item: &str) -> &str {
+    let mut chars = item.chars();
+    match (chars.next(), chars.next(), chars.next(), chars.next()) {
+        (Some('['), Some(c), Some(']'), Some(' ' | '\t')) if !c.is_whitespace() && c != '[' => {
+            chars.as_str().trim_start()
+        }
+        _ => item,
+    }
+}
+
 /// The text of `line` outside comments, and the comment still open at its end: Obsidian's
 /// `%% ... %%` and HTML's `<!-- ... -->`, which may span lines. `open` is the closing mark of a
 /// comment left open by an earlier line. Nothing in a comment is shown in the note, so nothing in
@@ -531,7 +543,9 @@ fn ideas_in_lines(
         match unchecked.as_deref() {
             Some(task) => text.push_str(task),
             None if short_task => text.push_str(&without_task_signs(line)),
-            None => text.push_str(line),
+            // A list item is its text, as a box is: not the `- ` before it, nor a status box of
+            // Obsidian's other kinds, like `[/]` (in progress) or `[>]` (moved on).
+            None => text.push_str(item.map_or(line, without_status_box)),
         }
         // A comment left open on this line hides the lines after it.
         let continues = if open_comment.is_some() { 0 } else { 2 };
@@ -634,6 +648,21 @@ mod tests {
                 "Add a weekly digest of finished tasks",
                 "Build a tiny menu bar token meter",
                 "Write a changelog generator for my notes",
+            ]
+        );
+
+        // An idea listed under an idea heading is its text: not the list marker before it, nor
+        // a status box of Obsidian's other kinds. A link in brackets stays.
+        let body = "## Ideas\n- a weather map for my running routes\n* [/] kite designer half done\n1. [>] boat tracker moved to next month\n- [[Garden]] planner for the spring beds\n";
+        let items = lines_with_ideas(body, "markdown", "ideas.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Ideas\") a weather map for my running routes",
+                "(under \"Ideas\") kite designer half done",
+                "(under \"Ideas\") boat tracker moved to next month",
+                "(under \"Ideas\") [[Garden]] planner for the spring beds",
             ]
         );
 
@@ -763,7 +792,7 @@ mod tests {
                 "Record the demo video",
                 "Port the parser to Rust",
                 "Hear back about the API access",
-                "- TODO: plain marker line stays an idea line",
+                "TODO: plain marker line stays an idea line",
             ]
         );
         assert_eq!(items[0].weight, 3.0);
@@ -854,7 +883,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(
             items[0].text,
-            "(under \"Ideas\") - a weekly digest of finished tasks by email"
+            "(under \"Ideas\") a weekly digest of finished tasks by email"
         );
 
         // A tag right under an idea is not a heading, so it stays with that idea.
@@ -882,7 +911,7 @@ mod tests {
             assert_eq!(items.len(), 2, "{underline}");
             assert_eq!(
                 items[0].text,
-                "(under \"Ideas\") - Add a weekly digest of finished tasks"
+                "(under \"Ideas\") Add a weekly digest of finished tasks"
             );
             assert_eq!(items[1].location, "notes.md:5");
         }
