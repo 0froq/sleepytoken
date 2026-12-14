@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- *Guessed answers* in the morning report skip `~~~` code blocks in `GRILL.md`, as they skip ``` blocks, so a `Source: guess` line quoted in an example is not counted. A ``` line inside a `~~~` block no longer ends it (#258 by @cykaan).
 - *Guessed answers* in the morning report read the `Source: guess` line the way agents write it: `*Source:* guess`, `Source: _guess_` and `Source: guess` followed by a long dash and a note count, and the dash no longer starts the note. A source file whose name starts like the mark, such as `nonexistent.md` or `guesses.md`, is no longer counted as a guess (#257 by @cykaan).
 - Task folder names fold the rest of the Latin-1 and Latin Extended-A letters too, so `Ações de migração` becomes `acoes-de-migracao` instead of `ac-es-de-migrac-o`, and Nordic, Polish, Czech and Hungarian titles (`Smørrebrød`, `Zażółć`, `Přidat`, `Őrült`) keep their words. `æ`, `œ`, `þ` and `ß` become `ae`, `oe`, `th` and `ss` (#256 by @cykaan).
 - Markdown notes: an Obsidian block ID at the end of a line, like `^release-notes`, is dropped from the idea text, as Obsidian hides it when the note is shown. Before, it stayed in the text that is ranked and sent to the picking agent. A `^` elsewhere, as in `2^10` or `^ see above`, stays (#205, #249 by @kanalia7355).

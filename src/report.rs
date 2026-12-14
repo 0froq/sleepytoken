@@ -98,13 +98,19 @@ fn guess_note(line: &str) -> Option<String> {
 pub(crate) fn guesses(grill: &str) -> Vec<(Option<String>, String)> {
     let mut found = Vec::new();
     let mut question = None;
-    let mut fence = false;
+    // The open fence's marker: a ``` block ends at ```, a ~~~ block at ~~~.
+    let mut fence: Option<&str> = None;
     for line in grill.lines() {
-        if line.trim_start().starts_with("```") {
-            fence = !fence;
+        let trimmed = line.trim_start();
+        if let Some(marker) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
+            match fence {
+                None => fence = Some(marker),
+                Some(open) if open == marker => fence = None,
+                Some(_) => {}
+            }
             continue;
         }
-        if fence {
+        if fence.is_some() {
             continue;
         }
         if let Some(q) = question_text(line) {
@@ -423,6 +429,16 @@ mod tests {
         // A tab after the colon is whitespace like a space.
         assert_eq!(note("Source:\tguess, ask which stack"), ["ask which stack"]);
         assert_eq!(note("Source: guess,\task which stack"), ["ask which stack"]);
+    }
+
+    #[test]
+    fn guesses_skip_tilde_fences_too() {
+        // A ~~~ block is a code block too, and a ``` inside it does not end it.
+        let grill = "1. Which stack?\nRust.\nSource: notes.md\n\n~~~text\nSource: guess, an example\n```\nSource: guess, still the example\n~~~\n\n2. Which name?\nKip.\nSource: guess, ask\n";
+        assert_eq!(
+            guesses(grill),
+            vec![(Some("Which name?".to_string()), "ask".to_string())]
+        );
     }
 
     #[test]
