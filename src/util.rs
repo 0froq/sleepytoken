@@ -52,6 +52,16 @@ pub fn shell_path(path: &Path) -> String {
     format!("{head}'{}'", rest.replace('\'', "'\\''"))
 }
 
+/// A percent the user set, as they wrote it: `20` stays `20` and `12.5` stays `12.5`, not
+/// rounded to `12`.
+pub fn set_percent(p: f64) -> String {
+    if p.fract() == 0.0 {
+        format!("{p:.0}")
+    } else {
+        format!("{p}")
+    }
+}
+
 pub fn state_dir() -> PathBuf {
     match std::env::var_os("SLEEPYTOKEN_HOME") {
         Some(dir) => PathBuf::from(dir),

@@ -128,7 +128,7 @@ impl Schedule {
             crate::report::count(max_tasks, "task", "tasks"),
         );
         if let Some(r) = reserve_override.filter(|r| *r > 0.0) {
-            s.push_str(&format!(" · reserve {r:.0}%"));
+            s.push_str(&format!(" · reserve {}%", util::set_percent(r)));
         }
         s
     }
@@ -269,6 +269,9 @@ mod tests {
         assert!(line.contains("60m/run"), "{line}");
         assert!(line.contains("reserve 20%"), "{line}");
         assert!(line.contains("max 6 tasks"), "{line}");
+        // A reserve is shown as it was set, not rounded: 12.5 is not 12.
+        let line = sched.summary_line(now, 6, Some(12.5));
+        assert!(line.contains("reserve 12.5%"), "{line}");
         let line = sched.summary_line(now, 1, None);
         assert!(line.ends_with("max 1 task"), "{line}");
     }

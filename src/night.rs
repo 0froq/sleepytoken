@@ -262,7 +262,8 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
                 &s.agent.name,
                 "",
                 &format!(
-                    "at {left:.0}% left (reserve {reserve:.0}%), keeping the rest for morning"
+                    "at {left:.0}% left (reserve {}%), keeping the rest for morning",
+                    util::set_percent(reserve)
                 ),
             );
         }
@@ -606,7 +607,8 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                     me,
                     "",
                     &format!(
-                        "at {left:.0}% left (reserve {reserve:.0}%), keeping the rest for morning"
+                        "at {left:.0}% left (reserve {}%), keeping the rest for morning",
+                        util::set_percent(reserve)
                     ),
                 );
                 break;
@@ -790,7 +792,10 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 if let Some((left, reserve)) = reserve_hit(&agent, &current) {
                     low_saved = true;
                     stop_for_reserve = true;
-                    low_reason = Some(format!("{left:.0}% left, reserve {reserve:.0}%"));
+                    low_reason = Some(format!(
+                        "{left:.0}% left, reserve {}%",
+                        util::set_percent(reserve)
+                    ));
                 } else if !low_saved
                     && let Some(left) = current.min_left_percent()
                     && left <= opts.save_at
@@ -870,8 +875,8 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                     me,
                     &task.slug,
                     &format!(
-                        "reached its {:.0}% morning reserve · {} goes back in the queue",
-                        agent.reserve_percent.unwrap_or(0.0),
+                        "reached its {}% morning reserve · {} goes back in the queue",
+                        util::set_percent(agent.reserve_percent.unwrap_or(0.0)),
                         task.slug
                     ),
                 );
