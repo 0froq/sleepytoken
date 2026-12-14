@@ -126,9 +126,18 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
         }
     }
     for repo in repos {
-        for name in REPO_NOTE_FILES {
-            let p = repo.join(name);
-            if p.is_file() && util::modified_within(&p, max_age) {
+        // List the folder and compare names without regard to case, so `todo.md` is read on any
+        // disk, under the name it has there (#208).
+        let Ok(entries) = std::fs::read_dir(repo) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let is_note = name
+                .to_str()
+                .is_some_and(|n| REPO_NOTE_FILES.iter().any(|f| f.eq_ignore_ascii_case(n)));
+            let p = entry.path();
+            if is_note && p.is_file() && util::modified_within(&p, max_age) {
                 files.push((p, Some(repo.clone())));
             }
         }
@@ -456,6 +465,37 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!(files, 3);
         assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn repo_note_files_are_found_whatever_their_case() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(
+            repo.join("todo.md"),
+            "- TODO: write the import script for old notes\n",
+        )
+        .unwrap();
+        // An empty notes folder, so no default folder of the machine is read.
+        let notes = tmp.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            notes.display().to_string()
+        ))
+        .unwrap();
+        let (items, _) = markdown(&cfg, &[repo]);
+        let todo: Vec<_> = items
+            .iter()
+            .filter(|i| i.text.contains("import script"))
+            .collect();
+        assert_eq!(todo.len(), 1);
+        assert!(
+            todo[0].location.ends_with("todo.md:1"),
+            "{}",
+            todo[0].location
+        );
     }
 
     #[test]
