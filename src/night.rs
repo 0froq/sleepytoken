@@ -107,11 +107,25 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     // A mistyped --agents name is reported now, not after --at has waited all evening.
     if let Some(only) = &opts.only_agents {
         let every = agents::all(cfg);
-        let unknown: Vec<String> = only
-            .iter()
-            .filter(|n| !every.iter().any(|a| &a.name == *n))
-            .map(|n| format!("'{n}'"))
-            .collect();
+        // `agents::all` leaves out an agent with `enabled = false`, so a name that
+        // the config knows but turned off needs its own message (#231).
+        let mut disabled: Vec<String> = Vec::new();
+        let mut unknown: Vec<String> = Vec::new();
+        for name in only {
+            if every.iter().any(|a| a.name == *name) {
+                continue;
+            }
+            if cfg.agents.get(name).and_then(|o| o.enabled) == Some(false) {
+                disabled.push(format!(
+                    "'{name}' is disabled in the config (enabled = false)"
+                ));
+            } else {
+                unknown.push(format!("'{name}'"));
+            }
+        }
+        if !disabled.is_empty() {
+            bail!("{} in --agents", disabled.join(", "));
+        }
         if !unknown.is_empty() {
             bail!(
                 "unknown agent {} in --agents (known: {})",

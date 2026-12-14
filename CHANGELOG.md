@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run --agents codex` with `[agents.codex] enabled = false` in the config fails with `'codex' is disabled in the config (enabled = false) in --agents`. Before, it said `unknown agent 'codex'`, though `sleepytoken config` shows codex as `disabled`. A name the config does not know still gets the `unknown agent` message (#231).
 - `run --out=~/nights` writes to `$HOME/nights`, like `out = "~/nights"` in the config. Before, the shell left a `~` after `=` as it was, so a folder named `~` was made in the current directory. A path without `~` is used as is (#230).
 - `sleepytoken config` marks a `picker` that names no agent, like a mistyped `picker = "codx"`, with `(unknown agent, not used)`. Before, it showed the name as if it were applied, while the night passed it over and let the usual order choose the agent that picks the work (#222, #227 by @cykaan).
 - `sleepytoken config` fails on `max_tasks = 0` with the same error as `sleepytoken run` (`max_tasks must be at least 1`). Before, it showed `budget 0 tasks` as if the file were fine, and the night then failed at bedtime (#215, #228 by @cykaan).

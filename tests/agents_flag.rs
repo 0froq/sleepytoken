@@ -43,3 +43,27 @@ fn unknown_agents_are_named_before_the_night_starts() {
     }
     assert!(!out.exists(), "no night folder for a rejected run");
 }
+
+#[test]
+fn an_agent_turned_off_in_the_config_is_not_reported_as_unknown() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[agents.codex]\nenabled = false\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .args(["run", "--dry-run", "--agents", "codex"])
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("'codex' is disabled in the config (enabled = false)"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("unknown agent"), "{stderr}");
+}
