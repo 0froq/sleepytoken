@@ -288,17 +288,37 @@ pub fn slug(text: &str) -> String {
 }
 
 fn ascii_fold(ch: char) -> Option<&'static str> {
-    Some(match ch {
-        'á' | 'Á' | 'à' | 'À' | 'â' | 'Â' | 'ä' | 'Ä' => "a",
-        'ç' | 'Ç' => "c",
-        'é' | 'É' | 'è' | 'È' | 'ê' | 'Ê' => "e",
-        'ğ' | 'Ğ' => "g",
-        'í' | 'Í' | 'ı' | 'İ' => "i",
-        'ñ' | 'Ñ' => "n",
-        'ó' | 'Ó' | 'ô' | 'Ô' | 'ö' | 'Ö' => "o",
-        'ş' | 'Ş' => "s",
-        'ß' | 'ẞ' => "ss",
-        'ú' | 'Ú' | 'ü' | 'Ü' => "u",
+    // Latin-1 and Latin Extended-A letters, lower and upper case, as their plain letters.
+    // `İ` lower-cases to `i` plus a combining dot, so it is named here.
+    if ch == 'İ' {
+        return Some("i");
+    }
+    Some(match ch.to_lowercase().next().unwrap_or(ch) {
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'í' | 'ì' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĳ' => "ij",
+        'ĵ' => "j",
+        'ķ' | 'ĸ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' => "n",
+        'ŋ' => "ng",
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ſ' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'þ' => "th",
+        'ú' | 'ù' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
         _ => return None,
     })
 }
@@ -470,6 +490,25 @@ mod tests {
             slug("Ç Ğ İ Ö Ş Ü Ä ẞ Á À Â É È Ê Í Ó Ô Ú Ñ"),
             "c-g-i-o-s-u-a-ss-a-a-a-e-e-e-i-o-o-u-n"
         );
+        // Portuguese, French, Nordic, Polish, Czech and Hungarian letters fold too.
+        assert_eq!(slug("Ações de migração"), "acoes-de-migracao");
+        assert_eq!(
+            slug("Noël à Montréal, très naïve"),
+            "noel-a-montreal-tres-naive"
+        );
+        assert_eq!(slug("Smørrebrød på Ærø"), "smorrebrod-pa-aero");
+        assert_eq!(slug("Zażółć gęślą jaźń"), "zazolc-gesla-jazn");
+        assert_eq!(slug("Přidat úložiště"), "pridat-uloziste");
+        assert_eq!(slug("Őrült ŰRLAP"), "orult-urlap");
+        assert_eq!(slug("Œuvre Þing"), "oeuvre-thing");
+        assert_eq!(slug("ĳsselmeer Ĳssel"), "ijsselmeer-ijssel");
+        assert_eq!(slug("Ŋoŋo kĸ ŉ ſ"), "ngongo-kk-n-s");
+        // Every letter of Latin-1 and Latin Extended-A has a fold.
+        for ch in
+            ('\u{c0}'..='\u{17f}').filter(|c| c.is_alphabetic() && *c != '\u{f7}' && *c != '\u{d7}')
+        {
+            assert!(ascii_fold(ch).is_some(), "{ch} (U+{:04X})", ch as u32);
+        }
         assert_eq!(slug("修复登录"), "task");
         assert_eq!(
             slug(&format!("{}ß", "x".repeat(39))),

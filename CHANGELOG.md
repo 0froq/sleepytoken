@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Task folder names fold the rest of the Latin-1 and Latin Extended-A letters too, so `Ações de migração` becomes `acoes-de-migracao` instead of `ac-es-de-migrac-o`, and Nordic, Polish, Czech and Hungarian titles (`Smørrebrød`, `Zażółć`, `Přidat`, `Őrült`) keep their words. `æ`, `œ`, `þ` and `ß` become `ae`, `oe`, `th` and `ss` (#256 by @cykaan).
 - Markdown notes: an Obsidian block ID at the end of a line, like `^release-notes`, is dropped from the idea text, as Obsidian hides it when the note is shown. Before, it stayed in the text that is ranked and sent to the picking agent. A `^` elsewhere, as in `2^10` or `^ see above`, stays (#205, #249 by @kanalia7355).
 - Markdown notes: a Logseq `SCHEDULED:` or `DEADLINE:` line, or a `:LOGBOOK:` drawer, under a task is no longer glued onto the task text. Before, the idea that is ranked and sent to the picking agent ended with `SCHEDULED: <2026-12-14 Mon>` or `:LOGBOOK: CLOCK: [...]`. A plain continuation line is still part of the task (#200, #255 by @luciertanner).
 - Markdown notes: a Logseq block property under a task, like `id:: 6571a2b3-...` or `collapsed:: true`, is no longer glued onto the task text. Before, the idea that is ranked and sent to the picking agent ended with a UUID or `collapsed:: true`. A line that only has `::` later on, like `see the Foo::bar docs`, is still part of the task (#201, #254 by @luciertanner).
