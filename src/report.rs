@@ -54,17 +54,43 @@ fn question_text(line: &str) -> Option<String> {
 }
 
 fn guess_note(line: &str) -> Option<String> {
+    // Agents write the mark in many ways: `**Source:** guess`, `*Source:* guess`,
+    // `Source: _guess_ — ask …`. Emphasis is skipped on both sides of the colon.
+    let emphasis = ['*', '_'];
     let t = strip_marks(line);
-    let lower = t.to_lowercase();
-    let value = lower.strip_prefix("source:")?.trim_start();
-    let word = ["guess", "none"]
-        .into_iter()
-        .find(|w| value.starts_with(w))?;
-    let start = t.len() - value.len() + word.len();
-    let note = t[start..]
-        .trim_start_matches(|c: char| c.is_alphabetic())
-        .trim_start_matches([',', ':', ';', '.', '-', '(', ' '])
-        .trim_end_matches([')', ' ']);
+    let t = t.trim_start_matches(emphasis);
+    let head = t.get(..6)?;
+    if !head.eq_ignore_ascii_case("source") {
+        return None;
+    }
+    let value = t[6..]
+        .trim_start_matches(emphasis)
+        .strip_prefix(':')?
+        .trim_start_matches(|c: char| emphasis.contains(&c) || c.is_whitespace());
+    // The whole first word decides: `guess`, `guessed` or `none`, but not a file such as
+    // `guesses.md` or `nonexistent.md`.
+    let word_len = value
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(value.len());
+    let word = value[..word_len].to_lowercase();
+    if !matches!(word.as_str(), "guess" | "guessed" | "guesswork" | "none") {
+        return None;
+    }
+    let after = &value[word_len..];
+    if after.starts_with(['.', '/']) && after[1..].starts_with(|c: char| c.is_alphanumeric()) {
+        return None;
+    }
+    // `_guess_notes.md_` is a file name in emphasis: the `_` after the word joins it to more
+    // of the name instead of closing the mark.
+    let unmarked = after.trim_start_matches(emphasis);
+    if unmarked.len() < after.len() && unmarked.starts_with(|c: char| c.is_alphanumeric()) {
+        return None;
+    }
+    let note = unmarked
+        .trim_start_matches(|c: char| {
+            [',', ':', ';', '.', '-', '\u{2013}', '\u{2014}', '('].contains(&c) || c.is_whitespace()
+        })
+        .trim_end_matches(|c: char| [')', '*', '_'].contains(&c) || c.is_whitespace());
     Some(note.to_string())
 }
 
@@ -354,6 +380,49 @@ mod tests {
         );
         assert!(guesses("1. Who?\nSource: TASK.md, the second note\n").is_empty());
         assert_eq!(guesses("Source: guess"), vec![(None, String::new())]);
+    }
+
+    #[test]
+    fn guess_marks_read_the_way_agents_write_them() {
+        let note = |mark: &str| {
+            guesses(&format!("1. Which stack?\nRust.\n{mark}\n"))
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>()
+        };
+        // Dashes, single-star and underscore emphasis are marks, not part of the note.
+        assert_eq!(
+            note("Source: guess \u{2014} ask which stack"),
+            ["ask which stack"]
+        );
+        assert_eq!(
+            note("- **Source**: guess \u{2013} ask which stack"),
+            ["ask which stack"]
+        );
+        assert_eq!(
+            note("*Source:* guess, ask which stack"),
+            ["ask which stack"]
+        );
+        assert_eq!(
+            note("Source: _guess_ (ask which stack)"),
+            ["ask which stack"]
+        );
+        assert_eq!(
+            note("_Source_: *guess*: ask which stack"),
+            ["ask which stack"]
+        );
+        assert_eq!(
+            note("Source: Guessed. Ask which stack"),
+            ["Ask which stack"]
+        );
+        // A file whose name starts like the mark is a source, not a guess.
+        assert!(note("Source: nonexistent.md").is_empty());
+        assert!(note("Source: guesses.md in the repo").is_empty());
+        assert!(note("Source: guess/notes.md").is_empty());
+        assert!(note("Source: _guess_notes.md_").is_empty());
+        // A tab after the colon is whitespace like a space.
+        assert_eq!(note("Source:\tguess, ask which stack"), ["ask which stack"]);
+        assert_eq!(note("Source: guess,\task which stack"), ["ask which stack"]);
     }
 
     #[test]
