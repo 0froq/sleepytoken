@@ -79,21 +79,33 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         return Local.timestamp_opt(secs, 0).single();
     }
 
-    // Codex after repeated 429s: `Try again at 2026-12-14 09:00:00 UTC.`
+    // Codex after repeated 429s: `Try again at 2026-12-14 09:00:00 UTC.` Tools that print a
+    // JavaScript date write it as `2026-12-14T09:00:00.000Z`, and some give the zone as an
+    // offset, `+03:00`.
     let utc = re(
         &UTC,
-        r"(?i)(?:try again at|retry at|resets? at|available at)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*(?:UTC|Z)\b",
+        r"(?i)(?:try again at|retry at|resets? at|available at)\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(UTC|Z|[+-]\d{2}:?\d{2})\b",
     )?;
     if let Some(c) = utc.captures_iter(text).last() {
         let date = chrono::NaiveDate::parse_from_str(&c[1], "%Y-%m-%d").ok()?;
-        let time = NaiveTime::parse_from_str(&c[2], "%H:%M:%S")
+        let time = NaiveTime::parse_from_str(&c[2], "%H:%M:%S%.f")
             .or_else(|_| NaiveTime::parse_from_str(&c[2], "%H:%M"))
             .ok()?;
-        return Some(
-            chrono::Utc
-                .from_utc_datetime(&date.and_time(time))
-                .with_timezone(&Local),
-        );
+        let zone = &c[3];
+        let offset = if zone.eq_ignore_ascii_case("utc") || zone.eq_ignore_ascii_case("z") {
+            0
+        } else {
+            let digits = zone[1..].replace(':', "");
+            let hours: i32 = digits[..2].parse().ok()?;
+            let minutes: i32 = digits[2..].parse().ok()?;
+            let secs = hours * 3600 + minutes * 60;
+            if zone.starts_with('-') { -secs } else { secs }
+        };
+        let zone = chrono::FixedOffset::east_opt(offset)?;
+        return zone
+            .from_local_datetime(&date.and_time(time))
+            .single()
+            .map(|t| t.with_timezone(&Local));
     }
 
     let within = re(
@@ -451,6 +463,25 @@ mod tests {
             .unwrap()
             .with_timezone(&Local);
         assert_eq!(parse_reset(text, at(1, 0)), Some(want));
+        // A JavaScript date, and a deadline with its offset.
+        assert_eq!(
+            parse_reset(
+                "rate limited, try again at 2026-12-14T09:00:05.000Z",
+                at(1, 0)
+            ),
+            Some(want)
+        );
+        assert_eq!(
+            parse_reset(
+                "quota exhausted, resets at 2026-12-14T12:00:05+03:00.",
+                at(1, 0)
+            ),
+            Some(want)
+        );
+        assert_eq!(
+            parse_reset("retry at 2026-12-14 04:00:05 -0500", at(1, 0)),
+            Some(want)
+        );
         // Without UTC there is no telling the zone: no guess.
         assert_eq!(
             parse_reset("try again at 2026-12-14 09:00:05", at(1, 0)),

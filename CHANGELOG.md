@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A limit message that gives its reset as a JavaScript date, `try again at 2026-12-14T09:00:05.000Z`, or with an offset, `resets at 2026-12-14T12:00:05+03:00`, is read as that reset time. Only whole seconds with `UTC` or `Z` were read, so the agent was retried after `retry_minutes` instead (#262 by @cykaan).
 - The night report says `Worked on by: codex (1 run)` for a task with one run, not `(1 runs)`, like the run count in the summary line above it (#261 by @cykaan).
 - `sleepytoken ideas` lists Bear as `Bear  0  0 notes` when no note is left to read, for example when every note is trashed or archived. `sqlite3 -json` prints nothing at all for no rows, not `[]`, so Bear was dropped from the list as if it were not installed (#260 by @cykaan).
 - *Guessed answers* in the morning report name the right question when it is numbered with a dash, like `### Q1 - Who is it for?` or `5 - Who pays?` (a long dash too), which no longer keeps the dash, or followed by a note in brackets, like `**2. Which stack?** (decides the rest)`. Before, such a line was not read as a question, so its guess was listed under the question before it (#259 by @cykaan).
