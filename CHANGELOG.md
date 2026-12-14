@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: a thematic break right under a task, like `---`, `***` or `* * *`, ends the task instead of being glued onto it, so the idea no longer ends with `---`. A paragraph underlined with `---` is still a heading (#204, #250 by @kanalia7355).
 - A Markdown heading written with closing marks, like `## Ideas ##`, is named without them: an idea under it shows `(under "Ideas")` instead of `(under "Ideas ##")`. A `#` that is part of a word stays, so `## Learn C#` is still `Learn C#` (#203, #248 by @kanalia7355).
 - A Markdown note saved with a byte order mark in front, as some Windows editors do, is read like any other: a task on its first line is found, and front matter at the top is skipped, with line numbers unchanged. Before, the invisible mark kept the first line from starting with `- [ ]` or `---`, so that task was lost and the last front matter key and the closing `---` were read as a heading (#207, #247 by @JuanMCanchala).
 - README: the config example shows `reserve_percent` (keep a share of the window for the morning, `0` turns it off) and `sessions` (the folders a custom agent's session files are read from), and the Config section says what `~/.sleepytoken` holds and that `SLEEPYTOKEN_HOME` moves it (#220, #224, #246 by @MikeFTV).

@@ -215,6 +215,16 @@ fn outside_comments(line: &str, mut open: Option<&'static str>) -> (String, Opti
     }
 }
 
+/// A Markdown thematic break: three or more `-`, `*` or `_` of one kind, with
+/// optional spaces between them (`---`, `***`, `* * *`).
+fn thematic_break(line: &str) -> bool {
+    let mut marks = line.chars().filter(|c| !matches!(c, ' ' | '\t'));
+    let Some(first) = marks.next() else {
+        return false;
+    };
+    matches!(first, '-' | '*' | '_') && marks.clone().count() >= 2 && marks.all(|c| c == first)
+}
+
 /// What follows a Logseq task marker from `markers` (`TODO Write the post`): the marker in
 /// capitals, as Logseq writes it, then a space.
 fn logseq_marker<'a>(rest: &'a str, markers: &[&str]) -> Option<&'a str> {
@@ -381,6 +391,7 @@ fn ideas_in_lines(
                 || (depth > 0 && next.starts_with("[!"))
                 || (comments && (next.contains("%%") || next.contains("<!--")))
                 || heading_text(next).is_some()
+                || thematic_break(next)
                 || after_list_marker(next).is_some()
                 || code_fence(next).is_some()
                 || ideas::starts_like_idea(next)
@@ -458,6 +469,20 @@ mod tests {
         assert_eq!(
             texts,
             ["(under \"Ideas\") Add a weekly digest of finished tasks"]
+        );
+
+        // A thematic break right under a task ends the list; it is not glued onto the task (#204).
+        let body = "- [ ] Write the release notes for the beta\n---\n- [ ] Build a tiny menu bar token meter\n***\n- [ ] Record the demo video at night\n* * *\n- [ ] Add a weekly digest of finished tasks\n___\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Write the release notes for the beta",
+                "Build a tiny menu bar token meter",
+                "Record the demo video at night",
+                "Add a weekly digest of finished tasks",
+            ]
         );
 
         assert_eq!(after_list_marker("12. next"), Some("next"));
