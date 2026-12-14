@@ -208,6 +208,40 @@ fn a_night_hands_work_over_when_an_agent_hits_its_limit() {
     assert!(String::from_utf8_lossy(&replay.stdout).contains("hit its limit"));
 }
 
+#[cfg(unix)]
+#[test]
+fn an_empty_night_has_a_readable_report() {
+    let (_tmp, root, config) = setup();
+    std::fs::remove_file(root.join("notes/ideas.md")).unwrap();
+    let out_dir = root.join("nights");
+    let original = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("out = {}\n{original}", toml_str(&out_dir))).unwrap();
+
+    let out = sleepytoken(&root, &config)
+        .args(["run", "--for", "3m", "--agents", "steady"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("nothing to work on tonight"), "{stdout}");
+
+    let report = sleepytoken(&root, &config).arg("report").output().unwrap();
+    let text = String::from_utf8_lossy(&report.stdout);
+    assert!(
+        report.status.success(),
+        "{text}\n{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    assert!(text.contains("0 runs"), "{text}");
+    assert!(text.contains("0 limits hit"), "{text}");
+    assert!(text.contains("0 done, 0 in progress"), "{text}");
+    assert!(text.contains("| steady | 0 | 0 | 0 |"), "{text}");
+}
+
 #[test]
 fn dry_run_starts_no_agent() {
     let (_tmp, root, config) = setup();

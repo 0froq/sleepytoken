@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A night with nothing to work on writes its `REPORT.md`, so `sleepytoken report` shows that night, with 0 runs and the agents table. Before, the night ended without a report, and `sleepytoken report` failed on the missing file (#279 by @tridev-tej).
 - `sleepytoken pin "continue <folder>"` with a relative folder, like `continue my-task`, queues its full path, so the night finds the task whatever folder it is started from. Before, the folder was queued as typed, and a night started from another folder began a new task instead of continuing it (#278 by @tridev-tej).
 - A GitHub issue goes to the clone of its own repository when two clones share a folder name, like `~/foo/api` and `~/bar/api`: the clone with a remote (`origin`, `upstream` or another) at the issue's `owner/repo` is used. Before, the first clone named `api` was used, so a fix task for `bar/api` could make its worktree in `foo/api`. With two such clones and no remote at the issue's repository, neither is used; a single clone of that name is used as before, so a clone of a fork still gets the upstream's issues (#67).
 - Antigravity desktop sessions are read as idea sources too, from `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`, next to the `agy` CLI ones in `~/.gemini/antigravity-cli/brain` (#275 by @NexTimeAlex).

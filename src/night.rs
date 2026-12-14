@@ -420,6 +420,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         log.emit("picked", "", &t.slug, &detail);
     }
     if task_list.is_empty() {
+        report::write(&night, &task_list, &states, start, Local::now())?;
         log.emit(
             "end",
             "",
