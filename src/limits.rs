@@ -14,7 +14,7 @@ pub const COMMON_PATTERNS: &[&str] = &[
     r"(?i)too many requests",
     r"(?i)out of (?:credits|tokens|usage)",
     r"(?i)(?:weekly|daily|monthly) limit",
-    r"(?i)(?:(?:error|status|code|http)(?:\s+code)?\W{0,3}|http/[\d.]+\s+)429\b",
+    r"(?i)\b(?:(?:error|status|code|http)(?:\s+code)?\W{0,3}|http/[\d.]+\s+)429\b",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,6 +222,8 @@ mod tests {
             "Fix issue 429 in the upload form",
             "Reviewed PR 429 and left two comments.",
             "Opened pull request 429.",
+            "Can now decode 429 files.",
+            "Fixed barcode 429 in the scanner.",
         ] {
             assert!(!m.hit(text, ExitStatus::Ok, 80), "{text}");
             assert!(!m.hit(text, ExitStatus::Failed, 80), "{text}");
