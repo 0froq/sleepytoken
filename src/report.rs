@@ -162,7 +162,13 @@ fn agent_end_state(a: &AgentState, end: DateTime<Local>) -> String {
             "kept its morning reserve".to_string()
         }
     } else if let Some(u) = a.blocked_until.filter(|u| *u > end) {
-        format!("at its limit until {}", u.format("%H:%M"))
+        // A weekly window can reset days after the night: then the day is named too, so
+        // `until Wed 09:00` does not read as this morning.
+        if u.date_naive() == end.date_naive() {
+            format!("at its limit until {}", u.format("%H:%M"))
+        } else {
+            format!("at its limit until {}", u.format("%a %H:%M"))
+        }
     } else {
         "had budget left".to_string()
     }
@@ -370,6 +376,27 @@ mod tests {
             failures_in_row: 0,
             retired: false,
             minutes: 0,
+        }
+    }
+
+    #[test]
+    fn a_limit_that_lifts_on_another_day_names_the_day() {
+        let end = Local::now();
+        let mut later = agent_state("codex", 2, 1);
+        let days = end + chrono::Duration::days(3);
+        later.blocked_until = Some(days);
+        assert_eq!(
+            agent_end_state(&later, end),
+            format!("at its limit until {}", days.format("%a %H:%M"))
+        );
+        let mut soon = agent_state("claude", 2, 1);
+        let same_day = end.date_naive().and_hms_opt(23, 59, 0).unwrap();
+        let same_day = chrono::TimeZone::from_local_datetime(&Local, &same_day)
+            .earliest()
+            .unwrap();
+        if same_day > end {
+            soon.blocked_until = Some(same_day);
+            assert_eq!(agent_end_state(&soon, end), "at its limit until 23:59");
         }
     }
 
