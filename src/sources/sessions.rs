@@ -56,6 +56,15 @@ pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, us
             {
                 continue;
             }
+            // Gemini CLI keeps a subagent's chat in a folder named after its parent session,
+            // inside `chats/`. Its user turns are prompts the main agent wrote, not yours.
+            if dir.contains.as_deref() == Some("/chats/")
+                && shown
+                    .rsplit_once("/chats/")
+                    .is_some_and(|(_, rest)| rest.contains('/'))
+            {
+                continue;
+            }
             if !util::modified_within(path, days) {
                 continue;
             }
@@ -423,6 +432,66 @@ mod tests {
             s.last_assistant.as_deref(),
             Some("Done, created index.html.")
         );
+    }
+
+    #[test]
+    fn reads_gemini_chat_jsonl() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = [
+            r#"{"sessionId":"s","projectHash":"h","startTime":"2026-12-14T08:00:00.000Z","kind":"main"}"#,
+            r#"{"id":"1","timestamp":"2026-12-14T08:00:01.000Z","type":"user","content":[{"text":"make a small landing page for my app"}]}"#,
+            r#"{"id":"2","timestamp":"2026-12-14T08:00:09.000Z","type":"gemini","content":"Done, created index.html."}"#,
+            r#"{"$set":{"lastUpdated":"2026-12-14T08:00:09.000Z"}}"#,
+        ]
+        .join("\n");
+        let s = read_file(&write(
+            dir.path(),
+            "session-2026-12-14T08-00-abcd1234.jsonl",
+            &body,
+        ))
+        .unwrap();
+        assert_eq!(s.users, ["make a small landing page for my app"]);
+        assert_eq!(
+            s.last_assistant.as_deref(),
+            Some("Done, created index.html.")
+        );
+    }
+
+    #[test]
+    fn gemini_reads_jsonl_chats_but_not_subagent_chats() {
+        let root = tempfile::tempdir().unwrap();
+        let chats = root.path().join("proj").join("chats");
+        let sub = chats.join("abcd1234-parent");
+        std::fs::create_dir_all(&sub).unwrap();
+        let line = |text: &str| format!(r#"{{"id":"1","type":"user","content":"{text}"}}"#);
+        write(
+            &chats,
+            "session-new.jsonl",
+            &line("make a small landing page for my app"),
+        );
+        write(
+            &chats,
+            "session-old.json",
+            r#"{"sessionId":"s","messages":[{"type":"user","content":"write a tiny cli to rename my photos"}]}"#,
+        );
+        write(
+            &sub,
+            "helper.jsonl",
+            &line("Search the repo for every caller of parse_config"),
+        );
+        let mut agent = crate::agents::all(&crate::config::Config::default())
+            .into_iter()
+            .find(|a| a.name == "gemini")
+            .unwrap();
+        for s in &mut agent.sessions {
+            s.dir = root.path().display().to_string();
+        }
+        let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
+        assert_eq!(
+            files, 2,
+            "the new .jsonl chat and the old .json one, not the subagent's"
+        );
+        assert!(items.iter().all(|i| !i.text.contains("parse_config")));
     }
 
     #[test]

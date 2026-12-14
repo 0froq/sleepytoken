@@ -91,7 +91,8 @@ const BUILTINS: &[Builtin] = &[
             r"(?i)(?:quota (?:limit|reached)|out of quota|insufficient quota)",
             r"(?i)RESOURCE_EXHAUSTED",
         ],
-        sessions: &[("~/.gemini/tmp", &["json"], Some("/chats/"))],
+        // `.jsonl` since Gemini CLI writes one record per line; `.json` before that.
+        sessions: &[("~/.gemini/tmp", &["json", "jsonl"], Some("/chats/"))],
         usage: UsageKind::Gemini,
     },
     Builtin {
