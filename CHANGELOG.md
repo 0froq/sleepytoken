@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run --at` with the minute it is now, like `--at 14:20` at 14:20:30, starts the night now. Before, that minute had just passed, so the night waited until 14:20 the next day (#304 by @cykaan).
 - `sleepytoken ideas --limit 0` fails with `--limit must be at least 1`, before any source is read, as `run --max-tasks 0` does. Before, it read every source and showed nothing, and `--json` printed `[]`, without saying why (#303 by @cykaan).
 - The night's log names the day when an agent's limit lifts on another day, like `back at Thu 14:30` for a used-up weekly window. Before, it said `back at 14:30`, which reads as later that night (#302 by @cykaan).
 - The picker's reply is read in one pass over its brackets. Before, every `[` was tried against every `]`, so a reply with a few thousand brackets after the list, like an agent's log of its tools, took seconds to read in a release build and over a minute in a debug one (#301 by @cykaan).

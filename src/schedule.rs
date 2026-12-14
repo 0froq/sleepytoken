@@ -58,6 +58,15 @@ impl Schedule {
             .and_then(Duration::try_minutes)
             .context("--run-minutes is too large")?;
         let start_at = at.map(|t| next_at(t, now, "start")).transpose()?;
+        // `--at` with the minute it is now (14:20 at 14:20:30) means now, not this time tomorrow.
+        let start_at = start_at.map(|s| {
+            let today = s - Duration::days(1);
+            if today <= now && now - today < Duration::minutes(1) {
+                now
+            } else {
+                s
+            }
+        });
         let anchor = start_at.unwrap_or(now);
         anchor
             .checked_add_signed(run_dur)
@@ -179,6 +188,20 @@ mod tests {
         assert_eq!(
             s3.wake,
             Local.with_ymd_and_hms(2026, 12, 9, 0, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn at_the_current_minute_starts_now() {
+        let now = Local.with_ymd_and_hms(2026, 12, 8, 22, 30, 25).unwrap();
+        let s = Schedule::resolve(Some("22:30"), Some("1h"), None, 90, 45, now).unwrap();
+        assert_eq!(s.start_at, Some(now));
+        assert_eq!(s.wake, now + Duration::hours(1));
+        // A minute that has passed is still tomorrow's.
+        let s = Schedule::resolve(Some("22:29"), Some("1h"), None, 90, 45, now).unwrap();
+        assert_eq!(
+            s.start_at,
+            Some(Local.with_ymd_and_hms(2026, 12, 9, 22, 29, 0).unwrap())
         );
     }
 
