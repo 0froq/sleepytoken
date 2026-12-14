@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken report | head` stops quietly when the reader closes the pipe, like `report --json`, `ideas`, `status` and `replay`. Before, a report longer than the pipe buffer panicked with `failed printing to stdout: Broken pipe` (#358, #388 by @JuanMCanchala).
 - A secret written with quotes is hidden whole: `"password": "hunter2"` in JSON, `'api_key': '...'`, and a quoted value with spaces, like `password = "correct horse battery staple"`. Before, a quote between the key and the `:` stopped the match, and a quoted value was hidden only up to its first space (#341, #387 by @emreocell).
 - `SECRET_KEY=...` and `PRIVATE_KEY: ...`, in any case and with `_` or `-`, are hidden like `client_secret: ...`. `primary_key: id` and `foreign_key: user_id` are left alone (#343, #387 by @emreocell).
 - The password in a URL, like `postgres://app:hunter2@localhost:5432/app` or `redis://:s3cretpw@127.0.0.1:6379/0`, is hidden and the rest of the URL kept. Before, it was hidden only when the host looked like an email domain, so `localhost` and IP addresses let it through. A URL with a user and no password, like `ssh://git@github.com/acme/web`, is no longer taken for an email address (#344, #387 by @emreocell).

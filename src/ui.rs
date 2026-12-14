@@ -15,6 +15,19 @@ macro_rules! safe_println {
 }
 pub(crate) use safe_println;
 
+/// Like `print!`, but a closed stdout (e.g. `sleepytoken report | head`) exits
+/// quietly instead of panicking.
+macro_rules! safe_print {
+    ($($arg:tt)*) => {{
+        if let Err(e) = write!(std::io::stdout(), $($arg)*)
+            && e.kind() == std::io::ErrorKind::BrokenPipe
+        {
+            std::process::exit(0);
+        }
+    }};
+}
+pub(crate) use safe_print;
+
 fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {

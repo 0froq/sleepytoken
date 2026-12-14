@@ -424,7 +424,7 @@ fn real_main(cli: Cli) -> Result<()> {
                     serde_json::to_string_pretty(&report_json(&dir, &text))?
                 );
             } else {
-                print!("{text}");
+                ui::safe_print!("{text}");
             }
             Ok(())
         }
