@@ -121,6 +121,8 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
     for repo in repos.iter().filter(|r| active(r, days) && mine(r, days)) {
         let Some(out) = util::run_capture(
             Command::new("git").arg("-C").arg(repo).args([
+                "-c",
+                "core.quotePath=false",
                 "grep",
                 "-n",
                 "-I",
@@ -135,7 +137,11 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
         let when = git_dir(repo)
             .and_then(|git| util::mtime(&git.join("index")))
             .unwrap_or_else(Local::now);
-        for line in out.stdout.lines().take(15) {
+        let mut kept = 0usize;
+        for line in out.stdout.lines() {
+            if kept >= 15 {
+                break;
+            }
             let mut parts = line.splitn(3, ':');
             let (Some(file), Some(num), Some(text)) = (parts.next(), parts.next(), parts.next())
             else {
@@ -164,6 +170,7 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
                 weight: 0.8,
                 ended_with: None,
             });
+            kept += 1;
         }
     }
     items
@@ -287,5 +294,59 @@ mod tests {
         std::fs::write(repo.join("HEAD"), "").unwrap();
         std::fs::write(repo.join(".git"), "gitdir: \n").unwrap();
         assert!(!active(&repo, 1));
+    }
+
+    #[test]
+    fn todos_preserves_non_ascii_paths_and_caps_after_filtering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("app");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(repo.join("assets")).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        git(&repo, &["init"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["config", "user.name", "Test"]);
+        for n in 1..=5 {
+            std::fs::write(
+                repo.join(format!("assets/icon{n}.js")),
+                "// TODO: x\n// TODO: y\n// TODO: z\n",
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            repo.join("src/über.rs"),
+            "// TODO: retry the upload when the network comes back\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("main.rs"),
+            "// TODO: add exponential backoff for failed webhook requests\n",
+        )
+        .unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "init"]);
+
+        let found = todos(std::slice::from_ref(&repo), 7);
+        assert!(
+            found.iter().any(|i| i.location.ends_with("src/über.rs:1")),
+            "expected unquoted non-ASCII path in {found:?}"
+        );
+        assert!(
+            found.iter().any(|i| i.location.ends_with("main.rs:1")),
+            "expected main.rs TODO past 15 short TODOs in {found:?}"
+        );
     }
 }
