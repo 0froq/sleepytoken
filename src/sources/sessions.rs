@@ -7,7 +7,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
 use walkdir::WalkDir;
 
-use super::{Item, git_root};
+use super::{Item, git_root, opencode};
 use crate::agents::Agent;
 use crate::ideas;
 use crate::util;
@@ -26,9 +26,25 @@ enum Role {
     Assistant,
 }
 
-pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, usize) {
-    let mut items = Vec::new();
-    let mut files = 0;
+/// The ideas in `agent`'s sessions from the last `days`, how many session files (or database
+/// sessions) they came from, and what could not be read.
+pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, usize, Vec<String>) {
+    let dbs = if agent.name == "opencode" {
+        opencode::agent_databases(agent)
+    } else {
+        Vec::new()
+    };
+    read_agent_with(agent, days, skip_under, &dbs)
+}
+
+/// [`read_agent`], with the session databases to read next to the session folders.
+pub(super) fn read_agent_with(
+    agent: &Agent,
+    days: u32,
+    skip_under: &Path,
+    dbs: &[PathBuf],
+) -> (Vec<Item>, usize, Vec<String>) {
+    let (mut items, mut files, problems) = opencode::items(&agent.name, dbs, days, skip_under);
     for dir in &agent.sessions {
         let root = util::expand(&dir.dir);
         if !root.exists() {
@@ -71,18 +87,9 @@ pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, us
                 continue;
             }
             if path.extension().is_some_and(|e| e == "db") {
-                let location = util::tilde(path);
-                for (when, session) in goose_db(path, days) {
-                    if session
-                        .cwd
-                        .as_deref()
-                        .is_some_and(|c| c.starts_with(skip_under))
-                    {
-                        continue;
-                    }
-                    files += 1;
-                    items.extend(session_items(&agent.name, &location, when, session));
-                }
+                let (more, n) = db_items(&agent.name, path, goose_db(path, days), skip_under);
+                items.extend(more);
+                files += n;
                 continue;
             }
             let Some(session) = read_file(path) else {
@@ -105,7 +112,32 @@ pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, us
             ));
         }
     }
-    (items, files)
+    (items, files, problems)
+}
+
+/// The ideas in sessions read from the database at `db`, and how many sessions gave them. A
+/// session in the output folder is one of sleepytoken's own runs.
+pub(super) fn db_items(
+    agent: &str,
+    db: &Path,
+    found: Vec<(DateTime<Local>, Session)>,
+    skip_under: &Path,
+) -> (Vec<Item>, usize) {
+    let location = util::tilde(db);
+    let mut items = Vec::new();
+    let mut n = 0;
+    for (when, session) in found {
+        if session
+            .cwd
+            .as_deref()
+            .is_some_and(|c| c.starts_with(skip_under))
+        {
+            continue;
+        }
+        n += 1;
+        items.extend(session_items(agent, &location, when, session));
+    }
+    (items, n)
 }
 
 fn session_items(agent: &str, location: &str, when: DateTime<Local>, s: Session) -> Vec<Item> {
@@ -309,7 +341,7 @@ fn role_of(map: &serde_json::Map<String, Value>) -> Option<Role> {
     None
 }
 
-fn absorb(value: &Value, session: &mut Session, depth: usize) {
+pub(super) fn absorb(value: &Value, session: &mut Session, depth: usize) {
     if depth > 8 {
         return;
     }
@@ -633,7 +665,7 @@ mod tests {
         for s in &mut agent.sessions {
             s.dir = root.path().display().to_string();
         }
-        let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
+        let (items, files, _) = read_agent(&agent, 21, &root.path().join("nights"));
         assert_eq!(
             files, 2,
             "the new .jsonl chat and the old .json one, not the subagent's"
@@ -674,7 +706,7 @@ mod tests {
                 .dir
                 .replacen("~/.qwen", &root.path().display().to_string(), 1);
         }
-        let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
+        let (items, files, _) = read_agent(&agent, 21, &root.path().join("nights"));
         assert_eq!(files, 1);
         assert_eq!(items[0].text, "add a dark mode toggle to the settings page");
     }
@@ -729,7 +761,7 @@ mod tests {
         for s in &mut agent.sessions {
             s.dir = root.path().display().to_string();
         }
-        let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
+        let (items, files, _) = read_agent(&agent, 21, &root.path().join("nights"));
         assert_eq!(files, 1);
         assert_eq!(items[0].text, "add a dark mode toggle to the settings page");
         assert!(items[0].location.ends_with("sessions.db"));
@@ -763,7 +795,7 @@ mod tests {
             path: None,
         };
         let elsewhere = root.path().join("nights");
-        let (items, files) = read_agent(&agent, 21, &elsewhere);
+        let (items, files, _) = read_agent(&agent, 21, &elsewhere);
         assert_eq!(
             files, 1,
             "only proj/chats/s.json is a chat outside subagents"

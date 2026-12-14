@@ -9,6 +9,7 @@ use crate::ideas;
 use crate::report::count;
 
 pub mod notes;
+pub mod opencode;
 pub mod org;
 pub mod repos;
 pub mod sessions;
@@ -45,16 +46,14 @@ pub fn collect(cfg: &Config, agents: &[Agent]) -> (Vec<Item>, Vec<SourceReport>)
     };
 
     for agent in agents {
-        if agent.sessions.is_empty() || !cfg.source_on(&agent.name) {
+        if !reads_sessions(cfg, agent) {
             continue;
         }
-        let (found, files) = sessions::read_agent(agent, cfg.days(), &cfg.out_dir());
-        if files > 0 {
-            add(
-                &format!("{} sessions", agent.name),
-                found,
-                count(files, "file", "files"),
-            );
+        let (found, files, problems) = sessions::read_agent(agent, cfg.days(), &cfg.out_dir());
+        if files > 0 || !problems.is_empty() {
+            let mut note = vec![count(files, "file", "files")];
+            note.extend(problems);
+            add(&format!("{} sessions", agent.name), found, note.join(" · "));
         }
     }
 
@@ -126,6 +125,12 @@ pub fn collect(cfg: &Config, agents: &[Agent]) -> (Vec<Item>, Vec<SourceReport>)
         .collect();
     items.retain(|i| i.source != "TODO comment" || !noted.contains(&i.location));
     (items, reports)
+}
+
+/// Whether `ideas` and `run` read `agent`'s sessions; `config` names the same ones. An empty
+/// `sessions` list turns them off, OpenCode's databases included.
+pub fn reads_sessions(cfg: &Config, agent: &Agent) -> bool {
+    !agent.sessions.is_empty() && cfg.source_on(&agent.name)
 }
 
 pub fn git_root(start: &Path) -> Option<PathBuf> {

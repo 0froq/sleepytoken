@@ -173,6 +173,8 @@ const BUILTINS: &[Builtin] = &[
         name: "opencode",
         command: &["opencode", "run", "{prompt}"],
         limits: &[r"(?i)free usage exceeded"],
+        // The `storage` files of OpenCode before 1.2. Later versions keep sessions in
+        // `opencode.db`, which `sources::opencode` finds and reads next to these.
         sessions: &[(
             "~/.local/share/opencode/storage",
             &["json"],

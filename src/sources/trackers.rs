@@ -522,6 +522,9 @@ mod tests {
                 .unwrap();
             assert!(status.success());
         };
+        // Give the temp folder its own `.git`, so a repo above it (`C:/Users/me` often is one)
+        // cannot answer for it: this checks the clone's remotes, not those of some parent.
+        git(&["init", "-q", "."]);
         git(&["init", "-q", "api"]);
         git(&[
             "-C",

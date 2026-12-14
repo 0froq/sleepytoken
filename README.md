@@ -154,6 +154,14 @@ By default, Markdown discovery also checks Obsidian's local vault registry for v
 usual notes folders. Set `sources.markdown` to a list of folders to choose the Markdown roots
 yourself.
 
+OpenCode sessions are read from its database, `opencode.db` in its data folder
+(`~/.local/share/opencode`, or `$XDG_DATA_HOME/opencode`), from the database `OPENCODE_DB` names,
+from the one `opencode debug paths db` reports, and from the `opencode-<channel>.db` of other release
+channels, as well as from the `storage` files of OpenCode before 1.2. The database is opened
+read-only with the SQLite built into sleepytoken, so `sqlite3` is not needed. Subagent sessions,
+archived sessions, and the messages a fork copied from its parent are skipped. `sleepytoken config`
+names each database it will read.
+
 Mining happens on your machine. Before ideas go to the picking agent, keys, tokens, passwords and
 email addresses are replaced with `[redacted]`, and only short snippets are sent. An idea that came up
 in several places, or recently, ranks higher; `sleepytoken ideas` shows the list.

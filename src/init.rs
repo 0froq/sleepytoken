@@ -8,6 +8,7 @@ use chrono::NaiveTime;
 
 use crate::agents::{self, UsageKind};
 use crate::config::Config;
+use crate::sources::opencode;
 use crate::ui;
 use crate::util;
 
@@ -295,7 +296,25 @@ pub fn run_init(path: &Path, yes: bool, force: bool) -> Result<()> {
     Ok(())
 }
 
+/// The OpenCode databases `ideas` reads, for the `source` line of `config`.
+fn databases_line(dbs: &[PathBuf]) -> Option<String> {
+    (!dbs.is_empty()).then(|| {
+        let names: Vec<String> = dbs.iter().map(|db| util::tilde(db)).collect();
+        format!("opencode: {}", names.join(", "))
+    })
+}
+
 pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
+    format_show_with(cfg, explicit, &opencode::agent_databases)
+}
+
+/// [`format_show`], with how OpenCode's databases are found: tests pass their own, so the
+/// output does not depend on the OpenCode installed where they run.
+fn format_show_with(
+    cfg: &Config,
+    explicit: Option<&Path>,
+    opencode_dbs: &dyn Fn(&agents::Agent) -> Vec<PathBuf>,
+) -> Result<String> {
     let wake = cfg.wake.as_deref().unwrap_or("08:00");
     validate_wake(wake)?;
     cfg.check_days()?;
@@ -424,6 +443,13 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     if !cfg.sources.repos.is_empty() {
         source_parts.push(format!("repos: {}", found(&cfg.sources.repos)));
     }
+    // These files sit outside the agent's session folders, so name the ones `ideas` will read.
+    if let Some(agent) = agents.iter().find(|a| a.name == "opencode")
+        && crate::sources::reads_sessions(cfg, agent)
+        && let Some(dbs) = databases_line(&opencode_dbs(agent))
+    {
+        source_parts.push(dbs);
+    }
     if !source_parts.is_empty() {
         lines.push(format!(
             "  {} {}",
@@ -506,6 +532,11 @@ pub fn run_show(cfg: &Config, explicit: Option<&Path>) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// `config` as it shows on a machine without OpenCode databases.
+    fn show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
+        format_show_with(cfg, explicit, &|_| Vec::new())
+    }
+
     #[test]
     fn rendered_config_parses_strictly_with_deny_unknown_fields() {
         let probe = Probe {
@@ -571,32 +602,32 @@ mod tests {
     #[test]
     fn format_show_validates_wake_and_surfaces_effective_fields() {
         let bad: Config = toml::from_str("wake = \"not-a-time\"\n").unwrap();
-        assert!(format_show(&bad, None).is_err());
+        assert!(show(&bad, None).is_err());
 
         // The same error as `run` (#147), not `budget 0 tasks`.
         let zero: Config = toml::from_str("max_tasks = 0\n").unwrap();
         assert_eq!(
-            format_show(&zero, None).unwrap_err().to_string(),
+            show(&zero, None).unwrap_err().to_string(),
             "max_tasks must be at least 1"
         );
         let one: Config = toml::from_str("max_tasks = 1\n").unwrap();
-        assert!(format_show(&one, None).is_ok());
+        assert!(show(&one, None).is_ok());
 
         let zero: Config = toml::from_str("run_minutes = 0\n").unwrap();
         assert_eq!(
-            format_show(&zero, None).unwrap_err().to_string(),
+            show(&zero, None).unwrap_err().to_string(),
             "run_minutes in config must be at least 1"
         );
         let one: Config = toml::from_str("run_minutes = 1\n").unwrap();
-        assert!(format_show(&one, None).is_ok());
+        assert!(show(&one, None).is_ok());
         // retry_minutes = 0 would ask a limited agent again at once, all night.
         let zero: Config = toml::from_str("retry_minutes = 0\n").unwrap();
         assert_eq!(
-            format_show(&zero, None).unwrap_err().to_string(),
+            show(&zero, None).unwrap_err().to_string(),
             "retry_minutes in config must be at least 1"
         );
         let one: Config = toml::from_str("retry_minutes = 1\n").unwrap();
-        assert!(format_show(&one, None).is_ok());
+        assert!(show(&one, None).is_ok());
 
         let cfg: Config = toml::from_str(
             r#"
@@ -618,7 +649,7 @@ daily_requests = 0
 "#,
         )
         .unwrap();
-        let out = format_show(&cfg, None).unwrap();
+        let out = show(&cfg, None).unwrap();
         assert!(out.contains("14d window"));
         assert!(out.contains("save at 0.5%"));
         assert!(out.contains("only: markdown, org"));
@@ -635,7 +666,7 @@ daily_requests = 0
     #[test]
     fn format_show_flags_an_empty_only_list() {
         let cfg: Config = toml::from_str("[sources]\nonly = []\n").unwrap();
-        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        let out = ui::shown(&show(&cfg, None).unwrap());
         assert!(
             out.contains("only: nothing (no source is read, so no idea is found)"),
             "{out}"
@@ -645,21 +676,21 @@ daily_requests = 0
     #[test]
     fn format_show_flags_a_notify_url_that_will_be_ignored() {
         let cfg: Config = toml::from_str("notify_url = \"ntfy.sh/my-sleepytoken\"\n").unwrap();
-        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        let out = ui::shown(&show(&cfg, None).unwrap());
         assert!(
             out.contains("ntfy.sh/my-sleepytoken (ignored: needs https:// or http://)"),
             "{out}"
         );
         let cfg: Config =
             toml::from_str("notify_url = \"https://ntfy.sh/my-sleepytoken\"\n").unwrap();
-        assert!(!format_show(&cfg, None).unwrap().contains("ignored"));
+        assert!(!show(&cfg, None).unwrap().contains("ignored"));
     }
 
     #[test]
     fn format_show_marks_an_unknown_picker() {
         let line = |toml_text: &str| -> String {
             let cfg: Config = toml::from_str(toml_text).unwrap();
-            let out = ui::shown(&format_show(&cfg, None).unwrap());
+            let out = ui::shown(&show(&cfg, None).unwrap());
             out.lines()
                 .find(|l| l.contains("picker"))
                 .unwrap_or_default()
@@ -684,7 +715,7 @@ skip = ["markdown", "my-agent", "claude"]
 "#,
         )
         .unwrap();
-        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        let out = ui::shown(&show(&cfg, None).unwrap());
         assert!(out.contains("only: markdwon (unknown source)"), "{out}");
         assert!(out.contains("skip: markdown, my-agent, claude\n"), "{out}");
     }
@@ -701,7 +732,7 @@ skip = ["markdown", "my-agent", "claude"]
         cfg.sources.markdown = vec![notes.display().to_string(), missing.display().to_string()];
         cfg.sources.org = vec![todo.display().to_string()];
         cfg.sources.repos = vec![tmp.path().join("cdoe").display().to_string()];
-        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        let out = ui::shown(&show(&cfg, None).unwrap());
         assert!(
             out.contains(&format!(
                 "markdown: {}, {} (not found) · ",
@@ -725,6 +756,37 @@ skip = ["markdown", "my-agent", "claude"]
     }
 
     #[test]
+    fn format_show_names_the_opencode_databases_ideas_reads() {
+        assert_eq!(databases_line(&[]), None);
+        let one = PathBuf::from("/data/opencode.db");
+        assert_eq!(
+            databases_line(std::slice::from_ref(&one)).as_deref(),
+            Some("opencode: /data/opencode.db")
+        );
+        let two = [one, PathBuf::from("/data/opencode-beta.db")];
+        assert_eq!(
+            databases_line(&two).as_deref(),
+            Some("opencode: /data/opencode.db, /data/opencode-beta.db")
+        );
+        let found = |_: &agents::Agent| vec![PathBuf::from("/data/opencode.db")];
+        let on = format_show_with(&Config::default(), None, &found).unwrap();
+        assert!(on.contains("opencode: /data/opencode.db"), "{on}");
+        let skipped: Config = toml::from_str("[sources]\nskip = [\"opencode\"]\n").unwrap();
+        assert!(
+            !format_show_with(&skipped, None, &found)
+                .unwrap()
+                .contains("opencode:")
+        );
+        // `sessions = []` turns the agent's sessions off, so its databases are not named.
+        let off: Config = toml::from_str("[agents.opencode]\nsessions = []\n").unwrap();
+        assert!(
+            !format_show_with(&off, None, &found)
+                .unwrap()
+                .contains("opencode:")
+        );
+    }
+
+    #[test]
     fn format_show_marks_an_agent_table_that_does_nothing() {
         let cfg: Config = toml::from_str(
             r#"
@@ -743,7 +805,7 @@ command = ["my-agent", "--prompt", "{prompt}"]
 "#,
         )
         .unwrap();
-        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        let out = ui::shown(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -783,7 +845,7 @@ limit_patterns = ["out of tokens", "no juice left (plan: free"]
 "#,
         )
         .unwrap();
-        let out = format_show(&cfg, None).unwrap();
+        let out = show(&cfg, None).unwrap();
         let fake_line = out
             .lines()
             .find(|l| l.trim_start().starts_with("fake"))
