@@ -88,10 +88,26 @@ fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
+fn obsidian_templates_dir(vault: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(vault.join(".obsidian/templates.json")).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let folder = parsed
+        .get("folder")?
+        .as_str()?
+        .trim()
+        .trim_matches(['/', '\\']);
+    if folder.is_empty() {
+        return None;
+    }
+    Some(vault.join(folder))
+}
+
 pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
     let max_age = (cfg.days() * 8).max(60);
     let mut files: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     for dir in note_dirs(cfg) {
+        let mut skipped_templates: Vec<PathBuf> =
+            obsidian_templates_dir(&dir).into_iter().collect();
         for entry in WalkDir::new(&dir)
             .max_depth(6)
             .into_iter()
@@ -104,18 +120,31 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
                 {
                     return false;
                 }
+                if e.file_type().is_dir()
+                    && skipped_templates
+                        .iter()
+                        .any(|tpl| e.path() == tpl || e.path().starts_with(tpl))
+                {
+                    return false;
+                }
+                let is_obsidian = e.path().join(".obsidian").is_dir();
                 let project = e.depth() > 0
                     && e.file_type().is_dir()
-                    && [
-                        "package.json",
-                        "Cargo.toml",
-                        "pyproject.toml",
-                        "go.mod",
-                        ".git",
-                    ]
-                    .iter()
-                    .any(|m| e.path().join(m).exists());
-                !(name.starts_with('.') && e.depth() > 0) && name != "node_modules" && !project
+                    && (["package.json", "Cargo.toml", "pyproject.toml", "go.mod"]
+                        .iter()
+                        .any(|m| e.path().join(m).exists())
+                        || (e.path().join(".git").exists() && !is_obsidian));
+                let keep =
+                    !(name.starts_with('.') && e.depth() > 0) && name != "node_modules" && !project;
+                if keep
+                    && e.depth() > 0
+                    && e.file_type().is_dir()
+                    && is_obsidian
+                    && let Some(tpl) = obsidian_templates_dir(e.path())
+                {
+                    skipped_templates.push(tpl);
+                }
+                keep
             })
             .flatten()
         {
@@ -427,6 +456,70 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!((items.len(), files), (1, 1));
         assert_eq!(items[0].location, format!("{}:1", util::tilde(&page)));
+    }
+
+    #[test]
+    fn git_synced_obsidian_vault_is_walked_while_code_repo_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Obsidian");
+        std::fs::create_dir_all(root.join("Work/.obsidian")).unwrap();
+        std::fs::create_dir_all(root.join("Personal/.obsidian")).unwrap();
+        std::fs::create_dir_all(root.join("Personal/.git")).unwrap();
+        std::fs::create_dir_all(root.join("code-proj/.git")).unwrap();
+
+        std::fs::write(
+            root.join("Work/todo.md"),
+            "- [ ] Write the release notes for the beta\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("Personal/ideas.md"),
+            "- [ ] Build a tiny menu bar token meter\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("code-proj/README.md"),
+            "- [ ] Internal code project task that must be skipped\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(root.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (2, 2));
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.contains("release notes")));
+        assert!(texts.iter().any(|t| t.contains("menu bar token meter")));
+        assert!(!texts.iter().any(|t| t.contains("code project task")));
+    }
+
+    #[test]
+    fn obsidian_templates_folder_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(vault.join("Templates")).unwrap();
+        std::fs::write(
+            vault.join(".obsidian/templates.json"),
+            r#"{"folder":"Templates"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("Templates/Daily.md"),
+            "# {{date}}\n- [ ] {{title}} follow-up\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("ideas.md"),
+            "- [ ] Ship a lightweight SQLite viewer\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(vault.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("SQLite viewer"));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: an Obsidian vault synced with git, with both `.obsidian` and `.git` in it, is read when it sits inside a notes folder. Before, the `.git` folder made it look like a code project, so it was skipped. Notes in the templates folder set in `.obsidian/templates.json` are skipped, so a template like `- [ ] {{title}} follow-up` is no longer listed as an idea (#211, #212, #245 by @qinghuanandejiangshi).
 - TODO comments in a file with a non-ASCII name get its name as on disk, like `src/über.rs:1`, instead of `"src/\303\274ber.rs":1`. The limit of 15 TODO comments per repository now counts the ones that are kept, so short comments at the top of a repository, which are skipped, no longer hide the real ones further down (#209, #210, #244 by @qinghuanandejiangshi).
 - A custom agent given by path, like `command = ["~/bin/my-agent"]` or `./bin/my-agent`, shows as `not installed` on macOS and Linux when the file has no execute bit, as an agent found on `PATH` does. Before, `status` showed it as installed, and each run then failed with `Permission denied` (#217, #243 by @qinghuanandejiangshi).
 - `sleepytoken config` marks a `limit_patterns` entry that is not a valid regex, like `(not a valid regex: no juice left (plan: free)`, in amber after the pattern count. Before, it counted the pattern as if it were used, while the night dropped it without a word (#213, #242 by @qinghuanandejiangshi).
