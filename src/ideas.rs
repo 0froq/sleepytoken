@@ -91,7 +91,6 @@ pub fn redact(text: &str) -> String {
             r"AIza[0-9A-Za-z_\-]{30,}",
             r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}",
             r"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+",
-            r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}",
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
@@ -105,6 +104,30 @@ pub fn redact(text: &str) -> String {
     let mut out = text.to_string();
     for re in patterns {
         out = re.replace_all(&out, "[redacted]").into_owned();
+    }
+    // An email address. `logo@2x.png` is an image at twice the size, not an address: what
+    // follows the `@` is a scale like `2x` or `1.5x`, then an image extension. `me@2x.io` is
+    // still an address.
+    static EMAIL: OnceLock<Option<Regex>> = OnceLock::new();
+    let email =
+        EMAIL.get_or_init(|| Regex::new(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}").ok());
+    static SCALE: OnceLock<Option<Regex>> = OnceLock::new();
+    let scale = SCALE.get_or_init(|| {
+        Regex::new(
+            r"(?i)@[0-9]+(?:\.[0-9]+)?x\.(?:png|jpe?g|webp|gif|svg|avif|heic|ico|bmp|tiff?)$",
+        )
+        .ok()
+    });
+    if let Some(email) = email {
+        out = email
+            .replace_all(&out, |c: &regex::Captures| {
+                if scale.as_ref().is_some_and(|re| re.is_match(&c[0])) {
+                    c[0].to_string()
+                } else {
+                    "[redacted]".to_string()
+                }
+            })
+            .into_owned();
     }
     if let Some(long) = long {
         out = long
@@ -314,6 +337,23 @@ mod tests {
         ] {
             let out = redact(&format!("x {secret} y"));
             assert!(!out.contains(secret), "{secret} survived: {out}");
+        }
+    }
+
+    #[test]
+    fn image_names_at_a_scale_are_not_emails() {
+        for name in ["logo@2x.png", "icon@3x.webp", "hero@1.5x.jpg"] {
+            let text = format!("Export {name} for the landing page");
+            assert_eq!(redact(&text), text, "{name}");
+        }
+        for email in [
+            "kaan@example.com",
+            "a.b@2xfactor.io",
+            "me@x2.dev",
+            "me@2x.io",
+        ] {
+            let out = redact(&format!("write to {email} later"));
+            assert!(!out.contains(email), "{email} survived: {out}");
         }
     }
 
