@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Org notes: a `DEADLINE:`, `SCHEDULED:` or `CLOSED:` line under a checkbox is no longer glued onto its text, as in `Write the release notes DEADLINE: <2026-12-18 Fri>`. Its date still counts as the date of the item (#282 by @tridev-tej).
 - TODO comments are read from repositories with recent commits of your own Git email, now matched in full: with `ann@example.com` set, a repository where only `joann@example.com` committed is skipped. Before, the email was matched as a pattern anywhere in the author, so it also matched longer addresses, and a `.` in it matched any letter (#281 by @tridev-tej).
 - A reply with `code` at the end of a longer word before a 429, like `Can now decode 429 files.`, is no longer counted as a rate limit. Before, the agent was held as if it had hit its limit, and its finished task was queued again. `HTTP 429` and `status code 429` still count (#280 by @tridev-tej).
 - A night with nothing to work on writes its `REPORT.md`, so `sleepytoken report` shows that night, with 0 runs and the agents table. Before, the night ended without a report, and `sleepytoken report` failed on the missing file (#279 by @tridev-tej).

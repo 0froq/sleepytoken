@@ -391,6 +391,12 @@ fn checkbox(raw: &str) -> Option<(&str, bool)> {
     None
 }
 
+fn is_planning(line: &str) -> bool {
+    ["SCHEDULED:", "DEADLINE:", "CLOSED:"]
+        .iter()
+        .any(|p| line.starts_with(p))
+}
+
 /// Body text worth showing: no drawers, keyword lines, planning lines, timestamps, or
 /// checkbox and idea items (with their continuation lines), which are ideas of their own.
 fn prose<'a>(body: &[&'a str]) -> Vec<&'a str> {
@@ -413,12 +419,7 @@ fn prose<'a>(body: &[&'a str]) -> Vec<&'a str> {
             item_indent = Some(indent(raw));
             continue;
         }
-        if line.starts_with("#+")
-            || line.starts_with("# ")
-            || ["SCHEDULED:", "DEADLINE:", "CLOSED:"]
-                .iter()
-                .any(|p| line.starts_with(p))
-        {
+        if line.starts_with("#+") || line.starts_with("# ") || is_planning(line) {
             continue;
         }
         let text = strip_stamps(line);
@@ -612,7 +613,7 @@ fn checkbox_lines(
         own.extend(&more);
         let item_when = latest_date(&own).unwrap_or(when);
         let mut full = format!("{}{}", context(path), text);
-        for m in more {
+        for m in more.into_iter().filter(|line| !is_planning(line)) {
             full.push(' ');
             full.push_str(m);
         }
@@ -949,6 +950,23 @@ Some notes text here that is long enough to be a note snippet.
                 "(under \"Tasks\") Write the release notes covering the billing switch",
             ]
         );
+    }
+
+    #[test]
+    fn checkbox_planning_lines_keep_dates_without_polluting_text() {
+        for planning in ["DEADLINE:", "SCHEDULED:", "CLOSED:"] {
+            let body = dated(&format!(
+                "* TODO Prepare the release\n[{{D1}} Wed]\n- [ ] Write the release notes\n  {planning} <{{D9}} Tue>\n  covering the billing switch\n  outside the continuation limit\n"
+            ));
+            let items = parse(&body, "org", "planning.org", Local::now(), 21);
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0].when.date_naive().to_string(), ago(1));
+            assert_eq!(
+                items[1].text,
+                "(under \"Prepare the release\") Write the release notes covering the billing switch"
+            );
+            assert_eq!(items[1].when.date_naive().to_string(), ago(9));
+        }
     }
 
     #[test]
