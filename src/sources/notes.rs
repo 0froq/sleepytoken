@@ -6,7 +6,7 @@ use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
 use walkdir::WalkDir;
 
-use super::{Item, lines_with_ideas, plain_lines_with_ideas};
+use super::{Item, bear_lines_with_ideas, lines_with_ideas, plain_lines_with_ideas};
 use crate::config::Config;
 use crate::util;
 
@@ -228,7 +228,7 @@ fn parse_bear_rows(raw: &str, now: DateTime<Local>) -> Option<(Vec<Item>, usize)
             continue;
         }
         notes += 1;
-        items.extend(lines_with_ideas(
+        items.extend(bear_lines_with_ideas(
             body,
             "Bear",
             &format!("Bear: {title}"),
@@ -629,6 +629,22 @@ mod tests {
         );
         assert_eq!(items[0].source, "Bear");
         assert_eq!(items[0].location, "Bear: New ideas:1");
+    }
+
+    #[test]
+    fn bear_notes_keep_a_trailing_caret_word() {
+        // Bear has no Obsidian block IDs: `^ERROR` is literal text.
+        let now = Local.with_ymd_and_hms(2026, 12, 12, 12, 0, 0).unwrap();
+        let json = serde_json::json!([{
+            "t": "Log ideas",
+            "b": "- [ ] Match lines starting with ^ERROR",
+            "m": (now.timestamp() - 978_307_200) as f64
+        }])
+        .to_string();
+        let (items, notes) = parse_bear_rows(&json, now).unwrap();
+        assert_eq!(notes, 1);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(texts, ["Match lines starting with ^ERROR"]);
     }
 
     #[test]

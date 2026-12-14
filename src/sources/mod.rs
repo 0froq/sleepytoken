@@ -345,6 +345,24 @@ fn logseq_planning(line: &str) -> bool {
         })
 }
 
+/// `text` without an Obsidian block ID at its very end: a space, `^`, then
+/// letters, digits and `-`, as in `Write the release notes ^release-notes`.
+/// Obsidian hides the ID when the note is shown, so it is not part of the
+/// idea. A `^` elsewhere, as in `2^10` or `^ see above`, stays.
+fn without_block_id(text: &str) -> &str {
+    let Some((before, id)) = text.rsplit_once(" ^") else {
+        return text;
+    };
+    if !before.is_empty()
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        before.trim_end()
+    } else {
+        text
+    }
+}
+
 pub fn lines_with_ideas(
     body: &str,
     source: &str,
@@ -352,7 +370,19 @@ pub fn lines_with_ideas(
     when: DateTime<Local>,
     repo: Option<PathBuf>,
 ) -> Vec<Item> {
-    ideas_in_lines(body, source, location, when, repo, true)
+    ideas_in_lines(body, source, location, when, repo, true, true)
+}
+
+/// Like [`lines_with_ideas`] for Bear notes, where a trailing `^ERROR` is
+/// literal text, not an Obsidian block ID, so it stays.
+pub fn bear_lines_with_ideas(
+    body: &str,
+    source: &str,
+    location: &str,
+    when: DateTime<Local>,
+    repo: Option<PathBuf>,
+) -> Vec<Item> {
+    ideas_in_lines(body, source, location, when, repo, true, false)
 }
 
 /// Like [`lines_with_ideas`] for plain text, such as Apple Notes, where
@@ -364,7 +394,7 @@ pub fn plain_lines_with_ideas(
     when: DateTime<Local>,
     repo: Option<PathBuf>,
 ) -> Vec<Item> {
-    ideas_in_lines(body, source, location, when, repo, false)
+    ideas_in_lines(body, source, location, when, repo, false, false)
 }
 
 fn ideas_in_lines(
@@ -374,6 +404,7 @@ fn ideas_in_lines(
     when: DateTime<Local>,
     repo: Option<PathBuf>,
     comments: bool,
+    block_ids: bool,
 ) -> Vec<Item> {
     let mut out = Vec::new();
     // Some Windows editors put a byte order mark in front of the file.
@@ -489,6 +520,7 @@ fn ideas_in_lines(
         if !heading.is_empty() {
             text.push_str(&format!("(under \"{heading}\") "));
         }
+        let start = text.len();
         // A short Logseq task that fell through to the line rules is cleaned like the others.
         let short_task = item.is_some_and(|rest| logseq_open_task(rest).is_some());
         match unchecked.as_deref() {
@@ -520,6 +552,10 @@ fn ideas_in_lines(
             } else {
                 text.push_str(next);
             }
+        }
+        if block_ids {
+            let kept = start + without_block_id(&text[start..]).len();
+            text.truncate(kept);
         }
         out.push(Item {
             source: source.to_string(),
@@ -616,6 +652,40 @@ mod tests {
                 "Build a tiny menu bar token meter",
                 "Record the demo video at night",
                 "Add a weekly digest of finished tasks",
+            ]
+        );
+
+        // An Obsidian block ID at the very end of the line is hidden in the
+        // note, so it is not part of the idea (#205). A `^` elsewhere stays.
+        let body = "- [ ] Write the release notes for the beta ^release-notes\nIdea: a tiny menu bar token meter ^token-meter\n- [ ] Check that 2^10 rows fit on the page\n- [ ] Look at the plan ^ see above\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Write the release notes for the beta",
+                "Idea: a tiny menu bar token meter",
+                "Check that 2^10 rows fit on the page",
+                "Look at the plan ^ see above",
+            ]
+        );
+
+        let body = "## Production backlog\n- [ ] Fix bug ^id\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(texts, ["(under \"Production backlog\") Fix bug"]);
+
+        // A block ID at the end of a continuation line is dropped too, but
+        // one in the middle of the block is literal text and stays.
+        let body = "- [ ] Build a weekly digest\n  for the dashboard ^digest\n- [ ] Build a weekly digest\n  for the ^dashboard\n  and the team\n- [ ] Check the regex ^ERROR\n  before matching log lines\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Build a weekly digest for the dashboard",
+                "Build a weekly digest for the ^dashboard and the team",
+                "Check the regex ^ERROR before matching log lines",
             ]
         );
 
