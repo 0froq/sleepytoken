@@ -329,7 +329,8 @@ fn command_path_in(bin: &str, base: &Path) -> Option<PathBuf> {
 }
 
 fn apply(agent: &mut Agent, over: &AgentOverride) {
-    if let Some(cmd) = &over.command {
+    // `command = []` names nothing to run: a built-in agent keeps its own command.
+    if let Some(cmd) = over.command.as_ref().filter(|cmd| !cmd.is_empty()) {
         agent.command = cmd.clone();
     }
     if let Some(p) = &over.limit_patterns {
@@ -396,6 +397,20 @@ mod tests {
         assert!(found.is_absolute());
         assert_eq!(found, tmp.path().join("bin/x"));
         assert!(command_path_in("./bin/none", tmp.path()).is_none());
+    }
+
+    #[test]
+    fn an_empty_command_keeps_a_builtin_agents_own() {
+        let cfg: Config = toml::from_str(
+            "[agents.codex]\ncommand = []\nreserve_percent = 20\n[agents.mine]\ncommand = []\n",
+        )
+        .unwrap();
+        let agents = all(&cfg);
+        let codex = agents.iter().find(|a| a.name == "codex").unwrap();
+        assert_eq!(codex.command.first().map(String::as_str), Some("codex"));
+        assert_eq!(codex.reserve_percent, Some(20.0));
+        // A custom agent with nothing to run is still left out.
+        assert!(agents.iter().all(|a| a.name != "mine"));
     }
 
     #[test]

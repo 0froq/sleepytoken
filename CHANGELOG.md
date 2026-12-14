@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `command = []` under a built-in agent, like `[agents.codex]`, keeps that agent's own command. Before, it replaced it with nothing: `status` showed an installed codex as `not installed`, it never ran, and `config` called it a custom command. `config` now says `empty command, the default is used`, and no longer calls an empty command of a custom agent custom (#291 by @cykaan).
 - `sleepytoken pin` queues a task once: pinning the same text again says `already pinned for tonight` and adds nothing. Before, it was queued twice, and the night ran it as two tasks (#290 by @cykaan).
 - A list item struck through whole, like `- ~~a weather map for my runs~~` or `- [ ] ~~Build a token meter~~`, is not an idea: it was crossed out, like a checked box. Before, `ideas` listed it and the picker could choose it. An item with only some words struck stays open (#289 by @cykaan).
 - An idea listed under an idea heading, like `- a weather map for my runs` under `## Ideas`, is its text in `ideas` and in the picker's list, as a checkbox task is: the `- ` before it is left out, and so is a status box of Obsidian's other kinds, like `[/]` (in progress) or `[>]` (moved on). A link in brackets, like `[[Garden]]`, stays (#288 by @cykaan).
