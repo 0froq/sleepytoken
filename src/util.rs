@@ -14,7 +14,7 @@ pub fn expand(path: &str) -> PathBuf {
         return home();
     }
     match path.strip_prefix("~/") {
-        Some(rest) => home().join(rest),
+        Some(rest) => home().join(rest.trim_start_matches(std::path::is_separator)),
         None => PathBuf::from(path),
     }
 }
@@ -401,6 +401,28 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_keeps_home_with_repeated_separators() {
+        let home = home();
+        assert_eq!(expand("~//nested/reports"), home.join("nested/reports"));
+        assert_eq!(expand("~///"), home);
+        assert_eq!(
+            expand("~//nested//reports").as_os_str(),
+            home.join("nested//reports").as_os_str()
+        );
+        assert_eq!(expand("~/a"), home.join("a"));
+        assert_eq!(expand("~"), home);
+        assert_eq!(expand("/nested/reports"), PathBuf::from("/nested/reports"));
+        assert_eq!(expand("nested/reports"), PathBuf::from("nested/reports"));
+        #[cfg(windows)]
+        assert_eq!(expand("~/\\nested/reports"), home.join("nested/reports"));
+        #[cfg(unix)]
+        assert_eq!(
+            expand("~/\\nested/reports").strip_prefix(&home).unwrap(),
+            Path::new("\\nested/reports")
+        );
+    }
 
     #[test]
     fn windows_lookup_skips_the_npm_shell_script() {

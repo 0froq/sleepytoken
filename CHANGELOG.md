@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A path with more than one `/` after `~`, like `out = "~//nights"`, stays in the home folder. Before, the extra `/` made it `/nights`, at the root of the disk (#286 by @tridev-tej).
 - Codex usage is read from the last `rate_limits` in its session file that holds a reading. Before, a later `token_count` event with `rate_limits: null` hid the reading before it, so `status` and `status --json` showed no usage for Codex (#285 by @tridev-tej).
 - An idea that comes up in several agent sessions carries how the newest of those sessions ended, the reply the picking agent reads to tell whether the work is done. Before, it kept the ending of the mention read first, so an older `not done` reply could stand for a task a newer session had finished (#284 by @tridev-tej).
 - The agents table of the morning report says `kept its morning reserve` for an agent that stopped to keep its reserve, and `stopped after failures` only after three failed runs in a row. Before, an agent that kept its reserve, even one that never ran, read `stopped after failures` (#283 by @tridev-tej).
