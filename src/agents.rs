@@ -113,11 +113,18 @@ const BUILTINS: &[Builtin] = &[
             r"(?i)RESOURCE_EXHAUSTED",
             r"(?i)(?:5-hour|five[- ]hour) limit",
         ],
-        sessions: &[(
-            "~/.gemini/antigravity-cli/brain",
-            &["jsonl"],
-            Some("transcript.jsonl"),
-        )],
+        sessions: &[
+            (
+                "~/.gemini/antigravity-cli/brain",
+                &["jsonl"],
+                Some("transcript.jsonl"),
+            ),
+            (
+                "~/.gemini/antigravity/brain",
+                &["jsonl"],
+                Some("transcript.jsonl"),
+            ),
+        ],
         usage: UsageKind::Agy,
     },
     Builtin {
