@@ -493,6 +493,16 @@ pub fn agy_json(text: &str, model: Option<&str>, now: DateTime<Local>) -> Option
     (usage.left_percent.is_some() || usage.weekly_left_percent.is_some()).then_some(usage)
 }
 
+/// A reset time as a clock time today, and with its day otherwise: a weekly window that
+/// resets on Wednesday reads `Wed 09:00`, not a bare `09:00` that looks like this morning.
+fn reset_clock(at: DateTime<Local>, now: DateTime<Local>) -> String {
+    if at.date_naive() == now.date_naive() {
+        at.format("%H:%M").to_string()
+    } else {
+        at.format("%a %H:%M").to_string()
+    }
+}
+
 pub fn usage_line(agent: &crate::agents::Agent, usage: &Usage) -> String {
     let now = Local::now();
     let mut s = if let Some(until) = usage.blocked_until.filter(|u| *u > now) {
@@ -502,7 +512,7 @@ pub fn usage_line(agent: &crate::agents::Agent, usage: &Usage) -> String {
             crate::ui::bar(Some(0.0), 12),
             crate::ui::moon(&format!(
                 "at its limit until {} (in {wait})",
-                until.format("%H:%M")
+                reset_clock(until, now)
             ))
         )
     } else {
@@ -513,7 +523,7 @@ pub fn usage_line(agent: &crate::agents::Agent, usage: &Usage) -> String {
                     let wait = crate::schedule::format_span(r - now);
                     line.push_str(&crate::ui::dim(&format!(
                         " · resets {} (in {wait})",
-                        r.format("%H:%M")
+                        reset_clock(r, now)
                     )));
                 }
                 if let Some(w) = usage.weekly_left_percent {
@@ -569,6 +579,33 @@ mod tests {
 
         agent.reserve_percent = Some(0.0);
         assert!(!usage_line(&agent, &unavailable).contains("reserve"));
+    }
+
+    #[test]
+    fn a_reset_on_another_day_names_the_day() {
+        let agent = Agent {
+            name: "codex".into(),
+            path: None,
+            command: vec![],
+            usage: UsageKind::Codex,
+            limit_patterns: vec![],
+            sessions: vec![],
+            reserve_percent: None,
+            daily_requests: None,
+        };
+        let later = Local::now() + chrono::Duration::days(3);
+        let blocked = Usage {
+            left_percent: Some(80.0),
+            weekly_left_percent: Some(0.0),
+            blocked_until: Some(later),
+            ..Usage::default()
+        };
+        let line = crate::ui::shown(&usage_line(&agent, &blocked));
+        let day = later.format("%a %H:%M").to_string();
+        assert!(line.contains(&format!("until {day}")), "{line}");
+
+        let now = Local::now();
+        assert_eq!(reset_clock(now, now), now.format("%H:%M").to_string());
     }
 
     #[test]
