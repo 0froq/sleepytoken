@@ -61,7 +61,7 @@ A night looks like this (example):
 
 ```text
 ☾ sleepytoken v1.1.0
-until Wed 07:30 · results in ~/sleepytoken/2026-12-08
+23:41 → 07:30 (7h 49m) · 90m/run · max 6 tasks · results in ~/sleepytoken/2026-12-08 · Ctrl-C stops and still writes the report
   claude   ············ no usage report · runs until claude says stop
   codex    ███████░░░░░  56% left · resets 01:40 · week 93% left
   gemini   ············ no usage report · runs until gemini says stop
@@ -69,7 +69,7 @@ until Wed 07:30 · results in ~/sleepytoken/2026-12-08
 ▸ claude is reading the ideas and choosing tonight's work
 ✓ picked grok-adapter · build · came up in 3 sessions and your ideas.md this week
 ✓ picked usage-limits-research · research · you said "look into this later" twice
-23:41 claude   ▸ grilling grok-adapter
+23:41 claude   ▸ grilling · 7h 49m left grok-adapter
 23:52 claude   ✓ SPEC.md grok-adapter
 02:14 claude   ☾ hit its limit · back at 03:00 · grok-adapter goes back in the queue
 02:14 claude   ⤓ saved grok-adapter · 6 files changed, 241 insertions(+)
