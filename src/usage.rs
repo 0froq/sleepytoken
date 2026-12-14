@@ -150,11 +150,18 @@ fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 
 fn claude(agent: &Agent) -> Usage {
     let matcher = limits::Matcher::new(&agent.limit_patterns);
-    let now = Local::now();
+    claude_files(&newest_files(agent, 6, 7), &matcher, Local::now())
+}
+
+/// The latest limit that has not reset in `files`, with the message it was read from, so
+/// `note` always explains `blocked_until`.
+fn claude_files(files: &[PathBuf], matcher: &limits::Matcher, now: DateTime<Local>) -> Usage {
     let mut usage = Usage::default();
-    for file in newest_files(agent, 6, 7) {
-        if let Some((reset, note)) = claude_file(&file, &matcher, now) {
-            usage.blocked_until = Some(reset.max(usage.blocked_until.unwrap_or(reset)));
+    for file in files {
+        if let Some((reset, note)) = claude_file(file, matcher, now)
+            && usage.blocked_until.is_none_or(|latest| reset > latest)
+        {
+            usage.blocked_until = Some(reset);
             usage.note = Some(note);
         }
     }
@@ -894,6 +901,41 @@ mod tests {
             reset,
             Local.with_ymd_and_hms(2026, 12, 9, 17, 0, 0).unwrap()
         );
+    }
+
+    #[test]
+    fn claude_note_comes_from_the_limit_that_sets_blocked_until() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Local.with_ymd_and_hms(2026, 12, 14, 19, 0, 0).unwrap();
+        let at = Local
+            .with_ymd_and_hms(2026, 12, 14, 18, 0, 0)
+            .unwrap()
+            .to_rfc3339();
+        let limit = |name: &str, text: &str| {
+            let file = dir.path().join(name);
+            std::fs::write(
+                &file,
+                format!(
+                    "{{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"timestamp\":\"{at}\",\"message\":{{\"role\":\"assistant\",\"content\":[{{\"type\":\"text\",\"text\":\"{text}\"}}]}}}}\n"
+                ),
+            )
+            .unwrap();
+            file
+        };
+        let five_hour = limit("older.jsonl", "You have hit your limit · resets 11pm");
+        let weekly = limit("newer.jsonl", "Weekly limit reached ∙ resets Dec 18, 9am");
+        let matcher = limits::Matcher::new(&[]);
+        let weekly_reset = Local.with_ymd_and_hms(2026, 12, 18, 9, 0, 0).unwrap();
+
+        // Newest file first, as newest_files lists them; the weekly limit is in either one.
+        for files in [[weekly.clone(), five_hour.clone()], [five_hour, weekly]] {
+            let usage = claude_files(&files, &matcher, now);
+            assert_eq!(usage.blocked_until, Some(weekly_reset));
+            assert_eq!(
+                usage.note.as_deref(),
+                Some("Weekly limit reached ∙ resets Dec 18, 9am")
+            );
+        }
     }
 
     #[test]
