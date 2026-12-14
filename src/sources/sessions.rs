@@ -253,6 +253,7 @@ fn absorb_line(line: &str, session: &mut Session) {
         || line.contains("\"model\"")
         || line.contains("\"USER_INPUT\"")
         || line.contains("\"PLANNER_RESPONSE\"")
+        || line.contains("\"session_meta\"")
         || (session.cwd.is_none() && line.contains("\"cwd\""));
     if !interesting || line.contains("\"isSidechain\":true") {
         return;
@@ -262,6 +263,10 @@ fn absorb_line(line: &str, session: &mut Session) {
         return;
     }
     if let Ok(value) = serde_json::from_str::<Value>(line) {
+        if value["type"] == "session_meta" && value["payload"]["source"]["subagent"].is_object() {
+            session.scripted = true;
+            return;
+        }
         // Codex writes a `compacted` line when it compacts a session, and its
         // `replacement_history` repeats the turns the file already holds.
         if value.get("type").and_then(Value::as_str) == Some("compacted") {
@@ -523,7 +528,7 @@ mod tests {
         let reply = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Here is what I found about usage limits."}]}"#;
         let summary = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"An older reply kept in the summary."}]}"#;
         let body = [
-            r#"{"type":"session_meta","payload":{"cwd":"/tmp/y","id":"1"}}"#.to_string(),
+            r#"{"type":"session_meta","payload":{"cwd":"/tmp/y","id":"1","source":"cli"}}"#.to_string(),
             r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#.to_string(),
             format!(r#"{{"type":"response_item","payload":{ask}}}"#),
             format!(r#"{{"type":"response_item","payload":{idea}}}"#),
@@ -550,6 +555,18 @@ mod tests {
             Some("Here is what I found about usage limits.")
         );
         assert_eq!(s.cwd.as_deref(), Some(Path::new("/tmp/y")));
+
+        let child = [
+            r#"{"type":"session_meta","payload":{"id":"child","cwd":"/home/me/app","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent","depth":1}}}}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Read src/invoices/ and list every function that builds a table row"}]}}"#,
+        ];
+        for metadata in [
+            child[0].to_string(),
+            child[0].replace(r#""cwd":"/home/me/app","#, ""),
+        ] {
+            let body = [metadata.as_str(), child[1]].join("\n");
+            assert!(read_file(&write(dir.path(), "child.jsonl", &body)).is_none());
+        }
     }
 
     #[test]

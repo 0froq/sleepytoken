@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A Codex subagent's session, one whose `session_meta` names a `subagent` source, is not read for ideas. Before, the prompts the parent agent wrote for it, like `Read src/invoices/ and list every function that builds a table row`, were listed as your ideas (#376, #390 by @athrvd77).
 - A prompt in a Codex session that was compacted is read once. Before, each compaction's `compacted` line, which repeats the prompts so far, was read as new turns, so a prompt typed once in a session compacted twice showed `×3` in `ideas` and ranked above the prompt the session was about (#379, #384 by @emreocell).
 - A TODO comment after code, like `upload(file); // TODO: retry the upload when the network comes back`, is the idea from its `TODO` to a closing `*/` or `-->`, like the one in `{/* TODO: ... */}`. Before, the code and the closing mark stayed in the idea and counted toward its five words, so `// TODO: cap` after a line of code and `/* TODO: drop old grid */` were listed as ideas (#351, #383 by @lschiaffino).
 - `run --at` with the minute it is now, like `--at 14:20` at 14:20:30, starts the night now. Before, that minute had just passed, so the night waited until 14:20 the next day (#304 by @cykaan).
