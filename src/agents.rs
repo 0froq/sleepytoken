@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::{AgentOverride, Config};
 use crate::util;
@@ -284,7 +284,17 @@ fn command_path(bin: &str) -> Option<PathBuf> {
         let path = util::expand(bin);
         return path.is_file().then_some(path);
     }
+    if Path::new(bin).components().count() > 1 {
+        return command_path_in(bin, &std::env::current_dir().ok()?);
+    }
     util::which(bin)
+}
+
+/// A path with a folder in it, like `./bin/my-agent`, is looked up from `base` and returned
+/// absolute: the run starts in the task folder, so a relative path would name another file there.
+fn command_path_in(bin: &str, base: &Path) -> Option<PathBuf> {
+    let path = std::path::absolute(base.join(bin)).ok()?;
+    path.is_file().then_some(path)
 }
 
 fn apply(agent: &mut Agent, over: &AgentOverride) {
@@ -334,6 +344,17 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_command_path_is_made_absolute() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("bin")).unwrap();
+        std::fs::write(tmp.path().join("bin/x"), "").unwrap();
+        let found = command_path_in("./bin/x", tmp.path()).unwrap();
+        assert!(found.is_absolute());
+        assert_eq!(found, tmp.path().join("bin/x"));
+        assert!(command_path_in("./bin/none", tmp.path()).is_none());
+    }
 
     #[test]
     fn builtins_and_overrides() {
