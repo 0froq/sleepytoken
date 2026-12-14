@@ -59,13 +59,11 @@ pub fn github(repos: &[PathBuf]) -> Option<Vec<Item>> {
                 .pointer("/repository/name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let local = repos
-                .iter()
-                .find(|r| {
-                    r.file_name()
-                        .is_some_and(|n| n.to_string_lossy() == repo_name)
-                })
-                .cloned();
+            let name_with_owner = row
+                .pointer("/repository/nameWithOwner")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let local = local_repo(repos, repo_name, name_with_owner, remote_urls);
             items.push(Item {
                 source: "GitHub issue".into(),
                 location: url,
@@ -78,6 +76,88 @@ pub fn github(repos: &[PathBuf]) -> Option<Vec<Item>> {
         }
     }
     Some(items)
+}
+
+/// The local clone an issue of `name_with_owner` (like `foo/api`) belongs to.
+/// Clones are first narrowed to those whose folder is named `name`. When
+/// more than one is left, as with `~/foo/api` and `~/bar/api`, the clone with
+/// a remote at `owner/name` is used, and none is used if no remote decides it.
+/// A single clone of that name is used as before, so a clone of a fork still
+/// gets the issues of the repository it was forked from.
+fn local_repo(
+    repos: &[PathBuf],
+    name: &str,
+    name_with_owner: &str,
+    remotes: impl Fn(&Path) -> Vec<String>,
+) -> Option<PathBuf> {
+    if name.is_empty() {
+        return None;
+    }
+    let candidates: Vec<&PathBuf> = repos
+        .iter()
+        .filter(|r| r.file_name().is_some_and(|n| n.to_string_lossy() == name))
+        .collect();
+    if let [only] = candidates.as_slice() {
+        return Some((*only).clone());
+    }
+    if name_with_owner.is_empty() {
+        return None;
+    }
+    candidates
+        .into_iter()
+        .find(|r| {
+            remotes(r).iter().any(|url| {
+                remote_owner_repo(url).is_some_and(|o| o.eq_ignore_ascii_case(name_with_owner))
+            })
+        })
+        .cloned()
+}
+
+/// The URLs of every remote of the clone at `repo`.
+fn remote_urls(repo: &Path) -> Vec<String> {
+    util::run_capture(
+        Command::new("git").arg("-C").arg(repo).args([
+            "config",
+            "--get-regexp",
+            r"^remote\..*\.url$",
+        ]),
+        Duration::from_secs(5),
+    )
+    .filter(|o| o.ok)
+    .map(|o| {
+        o.stdout
+            .lines()
+            .filter_map(|line| line.split_once(char::is_whitespace))
+            .map(|(_, url)| url.trim().to_string())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The `owner/repo` part of a remote URL: `https://github.com/owner/repo.git`,
+/// `git@github.com:owner/repo.git` and `ssh://git@github.com/owner/repo` all
+/// give `owner/repo`. A local path, or a path that is not two parts, gives
+/// `None`.
+fn remote_owner_repo(url: &str) -> Option<String> {
+    let url = url.trim();
+    let path = if let Some((_, rest)) = url.split_once("://") {
+        rest.split_once('/')?.1
+    } else {
+        let (host, path) = url.split_once(':')?;
+        // A one-letter host is a Windows drive, like `C:/code/api`.
+        if host.len() < 2 || host.contains(['/', '\\']) {
+            return None;
+        }
+        path
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let mut parts = path.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() || owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
 }
 
 fn curl_json(url: &str, headers: &[String], body: Option<&Value>) -> Option<Value> {
@@ -315,6 +395,127 @@ fn base64(input: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn remote_owner_repo_reads_https_ssh_and_scp_urls() {
+        for url in [
+            "https://github.com/foo/api",
+            "https://github.com/foo/api.git",
+            "https://github.com/foo/api/",
+            "http://github.com/foo/api.git",
+            "https://user@github.com/foo/api.git",
+            "git@github.com:foo/api.git",
+            "git@github.com:foo/api",
+            "github.com:foo/api.git",
+            "ssh://git@github.com/foo/api.git",
+            "ssh://git@github.com:22/foo/api",
+            "git://github.com/foo/api.git",
+            "  https://github.com/foo/api.git\n",
+        ] {
+            assert_eq!(
+                super::remote_owner_repo(url).as_deref(),
+                Some("foo/api"),
+                "{url}"
+            );
+        }
+        for url in [
+            "/srv/git/api.git",
+            "../api",
+            "file:///srv/git/foo/api.git",
+            "C:/code/foo/api",
+            "C:\\code\\foo\\api",
+            "https://gitlab.com/group/sub/api.git",
+            "https://github.com/foo",
+            "",
+        ] {
+            assert_eq!(super::remote_owner_repo(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn issue_goes_to_the_clone_whose_remote_has_its_owner() {
+        let foo = PathBuf::from("/code/foo/api");
+        let bar = PathBuf::from("/code/bar/api");
+        let repos = [foo.clone(), bar.clone()];
+        let remotes = |r: &Path| -> Vec<String> {
+            if r.starts_with("/code/foo") {
+                vec!["git@github.com:foo/api.git".into()]
+            } else {
+                vec![
+                    "https://github.com/me/api.git".into(),
+                    "https://github.com/Bar/API.git".into(),
+                ]
+            }
+        };
+        assert_eq!(
+            super::local_repo(&repos, "api", "bar/api", remotes),
+            Some(bar.clone())
+        );
+        assert_eq!(
+            super::local_repo(&repos, "api", "foo/api", remotes),
+            Some(foo.clone())
+        );
+        // Two clones named `api` and no remote at baz/api: neither is used.
+        assert_eq!(super::local_repo(&repos, "api", "baz/api", remotes), None);
+        assert_eq!(super::local_repo(&repos, "api", "", remotes), None);
+    }
+
+    #[test]
+    fn single_clone_of_that_name_is_used_whatever_its_remote() {
+        let fork = PathBuf::from("/code/api");
+        let repos = [fork.clone(), PathBuf::from("/code/web")];
+        let remotes = |_: &Path| vec!["https://github.com/me/api.git".to_string()];
+        assert_eq!(
+            super::local_repo(&repos, "api", "upstream/api", remotes),
+            Some(fork)
+        );
+        assert_eq!(super::local_repo(&repos, "cli", "me/cli", remotes), None);
+        assert_eq!(super::local_repo(&repos, "", "", remotes), None);
+    }
+
+    #[test]
+    fn remote_urls_lists_every_remote_of_a_clone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("api");
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .arg("-C")
+                .arg(tmp.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        git(&["init", "-q", "api"]);
+        git(&[
+            "-C",
+            "api",
+            "remote",
+            "add",
+            "origin",
+            "git@github.com:me/api.git",
+        ]);
+        git(&[
+            "-C",
+            "api",
+            "remote",
+            "add",
+            "upstream",
+            "https://github.com/bar/api.git",
+        ]);
+        let urls = super::remote_urls(&repo);
+        assert!(
+            urls.contains(&"git@github.com:me/api.git".to_string()),
+            "{urls:?}"
+        );
+        assert!(
+            urls.contains(&"https://github.com/bar/api.git".to_string()),
+            "{urls:?}"
+        );
+        assert!(super::remote_urls(tmp.path()).is_empty());
+    }
+
     #[test]
     fn base64_matches_known_values() {
         assert_eq!(super::base64(b"a@b.c:tok"), "YUBiLmM6dG9r");

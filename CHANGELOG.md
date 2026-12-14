@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A GitHub issue goes to the clone of its own repository when two clones share a folder name, like `~/foo/api` and `~/bar/api`: the clone with a remote (`origin`, `upstream` or another) at the issue's `owner/repo` is used. Before, the first clone named `api` was used, so a fix task for `bar/api` could make its worktree in `foo/api`. With two such clones and no remote at the issue's repository, neither is used; a single clone of that name is used as before, so a clone of a fork still gets the upstream's issues (#67).
 - Antigravity desktop sessions are read as idea sources too, from `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`, next to the `agy` CLI ones in `~/.gemini/antigravity-cli/brain` (#275 by @NexTimeAlex).
 - Grok CLI is started with `grok -p <prompt>`. Grok CLI 1.0.92 refuses `--prompt` before it starts, so every Grok run failed at once (#5, #274 by @tridev-tej).
 - goose sessions are read as idea sources from `sessions.db`, where goose 1.10 and later keep them, using `sqlite3` as for Bear. Only the `.jsonl` files of older goose versions were read, so no recent goose session was mined. Subagent and scheduled sessions, and messages goose hides from the user, are skipped (#272 by @cykaan).
