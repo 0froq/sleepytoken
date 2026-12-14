@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A prompt in a Codex session that was compacted is read once. Before, each compaction's `compacted` line, which repeats the prompts so far, was read as new turns, so a prompt typed once in a session compacted twice showed `×3` in `ideas` and ranked above the prompt the session was about (#379, #384 by @emreocell).
 - A TODO comment after code, like `upload(file); // TODO: retry the upload when the network comes back`, is the idea from its `TODO` to a closing `*/` or `-->`, like the one in `{/* TODO: ... */}`. Before, the code and the closing mark stayed in the idea and counted toward its five words, so `// TODO: cap` after a line of code and `/* TODO: drop old grid */` were listed as ideas (#351, #383 by @lschiaffino).
 - `run --at` with the minute it is now, like `--at 14:20` at 14:20:30, starts the night now. Before, that minute had just passed, so the night waited until 14:20 the next day (#304 by @cykaan).
 - `sleepytoken ideas --limit 0` fails with `--limit must be at least 1`, before any source is read, as `run --max-tasks 0` does. Before, it read every source and showed nothing, and `--json` printed `[]`, without saying why (#303 by @cykaan).

@@ -262,6 +262,11 @@ fn absorb_line(line: &str, session: &mut Session) {
         return;
     }
     if let Ok(value) = serde_json::from_str::<Value>(line) {
+        // Codex writes a `compacted` line when it compacts a session, and its
+        // `replacement_history` repeats the turns the file already holds.
+        if value.get("type").and_then(Value::as_str) == Some("compacted") {
+            return;
+        }
         if session.cwd.is_none()
             && let Some(cwd) = find_str(&value, "cwd", 0)
         {
@@ -513,14 +518,37 @@ mod tests {
     #[test]
     fn reads_codex_rollout() {
         let dir = tempfile::tempdir().unwrap();
+        let ask = r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"research how other agents report usage limits"}]}"#;
+        let idea = r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"We should eventually look into caching the invoice totals per month"}]}"#;
+        let reply = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Here is what I found about usage limits."}]}"#;
+        let summary = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"An older reply kept in the summary."}]}"#;
         let body = [
-            r#"{"type":"session_meta","payload":{"cwd":"/tmp/y","id":"1"}}"#,
-            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#,
-            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"research how other agents report usage limits"}]}}"#,
+            r#"{"type":"session_meta","payload":{"cwd":"/tmp/y","id":"1"}}"#.to_string(),
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#.to_string(),
+            format!(r#"{{"type":"response_item","payload":{ask}}}"#),
+            format!(r#"{{"type":"response_item","payload":{idea}}}"#),
+            format!(r#"{{"type":"response_item","payload":{reply}}}"#),
+            // Each compaction repeats the prompts so far; they are not new turns.
+            format!(
+                r#"{{"type":"compacted","payload":{{"message":"","replacement_history":[{ask},{idea},{summary}]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"compacted","payload":{{"message":"","replacement_history":[{ask},{idea}]}}}}"#
+            ),
         ]
         .join("\n");
         let s = read_file(&write(dir.path(), "r.jsonl", &body)).unwrap();
-        assert_eq!(s.users, ["research how other agents report usage limits"]);
+        assert_eq!(
+            s.users,
+            [
+                "research how other agents report usage limits",
+                "We should eventually look into caching the invoice totals per month",
+            ]
+        );
+        assert_eq!(
+            s.last_assistant.as_deref(),
+            Some("Here is what I found about usage limits.")
+        );
         assert_eq!(s.cwd.as_deref(), Some(Path::new("/tmp/y")));
     }
 
