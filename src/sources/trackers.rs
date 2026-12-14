@@ -22,6 +22,15 @@ fn parse_time(v: Option<&Value>) -> DateTime<Local> {
 
 pub fn github(repos: &[PathBuf]) -> Option<Vec<Item>> {
     util::which("gh")?;
+    // Each clone's remotes are read once, however many issues ask.
+    let remotes = std::cell::RefCell::new(std::collections::HashMap::<PathBuf, Vec<String>>::new());
+    let remotes_of = |r: &Path| -> Vec<String> {
+        remotes
+            .borrow_mut()
+            .entry(r.to_path_buf())
+            .or_insert_with(|| remote_urls(r))
+            .clone()
+    };
     let mut items = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (flag, weight) in [("--assignee=@me", 2.0), ("--author=@me", 1.5)] {
@@ -63,7 +72,7 @@ pub fn github(repos: &[PathBuf]) -> Option<Vec<Item>> {
                 .pointer("/repository/nameWithOwner")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let local = local_repo(repos, repo_name, name_with_owner, remote_urls);
+            let local = local_repo(repos, repo_name, name_with_owner, remotes_of);
             items.push(Item {
                 source: "GitHub issue".into(),
                 location: url,
@@ -83,7 +92,8 @@ pub fn github(repos: &[PathBuf]) -> Option<Vec<Item>> {
 /// more than one is left, as with `~/foo/api` and `~/bar/api`, the clone with
 /// a remote at `owner/name` is used, and none is used if no remote decides it.
 /// A single clone of that name is used as before, so a clone of a fork still
-/// gets the issues of the repository it was forked from.
+/// gets the issues of the repository it was forked from. With no clone of that
+/// name, the clone with a remote at `owner/name` is used, whatever its folder.
 fn local_repo(
     repos: &[PathBuf],
     name: &str,
@@ -93,7 +103,7 @@ fn local_repo(
     if name.is_empty() {
         return None;
     }
-    let candidates: Vec<&PathBuf> = repos
+    let mut candidates: Vec<&PathBuf> = repos
         .iter()
         .filter(|r| r.file_name().is_some_and(|n| n.to_string_lossy() == name))
         .collect();
@@ -102,6 +112,11 @@ fn local_repo(
     }
     if name_with_owner.is_empty() {
         return None;
+    }
+    // A clone in a folder of another name, like `~/code/api-server` for `foo/api`, is found by
+    // its remote.
+    if candidates.is_empty() {
+        candidates = repos.iter().collect();
     }
     candidates
         .into_iter()
@@ -459,6 +474,26 @@ mod tests {
         // Two clones named `api` and no remote at baz/api: neither is used.
         assert_eq!(super::local_repo(&repos, "api", "baz/api", remotes), None);
         assert_eq!(super::local_repo(&repos, "api", "", remotes), None);
+    }
+
+    #[test]
+    fn a_clone_in_a_folder_of_another_name_is_found_by_its_remote() {
+        let server = PathBuf::from("/code/api-server");
+        let web = PathBuf::from("/code/web");
+        let repos = [web.clone(), server.clone()];
+        let remotes = |r: &Path| -> Vec<String> {
+            if r == Path::new("/code/api-server") {
+                vec!["git@github.com:foo/api.git".into()]
+            } else {
+                vec!["git@github.com:foo/web.git".into()]
+            }
+        };
+        assert_eq!(
+            super::local_repo(&repos, "api", "foo/api", remotes),
+            Some(server)
+        );
+        // No clone has that remote: none is used.
+        assert_eq!(super::local_repo(&repos, "cli", "foo/cli", remotes), None);
     }
 
     #[test]
