@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: a Logseq priority right after a task marker, like `TODO [#A] Add a weekly digest`, is dropped from the idea text, and the 8 character minimum for a Logseq task is counted without it. Before, `[#A]` stayed at the start of the text that is ranked and sent to the picking agent, and the same task read differently when its priority changed (#202, #253 by @luciertanner).
 - Markdown notes: the dates and priority an Obsidian Tasks task carries at the end of its line (`📅 2026-12-18`, `⏳`, `🛫` and `➕` with a date, and `🔺 ⏫ 🔼 🔽 ⏬`) are dropped from the idea text. Before, they stayed in the text that is ranked and sent to the picking agent, and the same task read differently each time it was rescheduled. Other emoji stay (#206, #252 by @luciertanner).
 - README: the Commands table lists `run --at` and `run --out`, says `report` and `replay` take a night folder, and notes that `--config <file>` works with every command (#219, #251 by @luciertanner).
 - Markdown notes: a thematic break right under a task, like `---`, `***` or `* * *`, ends the task instead of being glued onto it, so the idea no longer ends with `---`. A paragraph underlined with `---` is still a heading (#204, #250 by @kanalia7355).

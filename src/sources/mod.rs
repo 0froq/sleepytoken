@@ -238,7 +238,25 @@ fn logseq_marker<'a>(rest: &'a str, markers: &[&str]) -> Option<&'a str> {
 /// The text of an open Logseq task: a block that starts with `TODO`, `DOING`, `LATER`, `NOW` or
 /// `WAITING`, the markers Logseq gives a task until it is `DONE` or `CANCELED`.
 fn logseq_open_task(rest: &str) -> Option<&str> {
-    logseq_marker(rest, &["TODO", "DOING", "LATER", "NOW", "WAITING"])
+    logseq_marker(rest, &["TODO", "DOING", "LATER", "NOW", "WAITING"]).map(without_priority)
+}
+
+/// `task` without a Logseq priority like `[#A]` right at its start. Logseq writes it after the
+/// marker (`TODO [#A] Write the post`); it is metadata, not part of the idea.
+fn without_priority(task: &str) -> &str {
+    let task = task.trim_start();
+    let mut chars = task.chars();
+    if chars.next() == Some('[')
+        && chars.next() == Some('#')
+        && chars.next().is_some_and(|c| c.is_ascii_uppercase())
+        && chars.next() == Some(']')
+    {
+        let after = chars.as_str();
+        if after.is_empty() || after.starts_with([' ', '\t']) {
+            return after.trim_start();
+        }
+    }
+    task
 }
 
 /// `text` without the dates and priority of an Obsidian Tasks task: `📅` due, `⏳` scheduled, `🛫`
@@ -641,6 +659,26 @@ mod tests {
             ]
         );
         assert_eq!(items[0].weight, 3.0);
+        // A priority like `[#A]` after the marker is not part of the idea (#202). It does not
+        // count towards the 8 characters a Logseq task needs, and `[#abc]` is not a priority.
+        let body = "- TODO [#A] Add a weekly digest of finished tasks\n- LATER [#C] Build a tiny menu bar token meter\n- TODO [#B] Fix\n- DOING [#A]\n- NOW [#1] Record the demo video\n- TODO [#A]Write the post about the night runner\n";
+        let items = lines_with_ideas(
+            body,
+            "markdown",
+            "journals/2026_12_13.md",
+            Local::now(),
+            None,
+        );
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Add a weekly digest of finished tasks",
+                "Build a tiny menu bar token meter",
+                "[#1] Record the demo video",
+                "[#A]Write the post about the night runner",
+            ]
+        );
         // Under an idea heading, a short task is listed as the line it was.
         let items = lines_with_ideas(
             "# TODO\n- TODO Fix bug\n",
