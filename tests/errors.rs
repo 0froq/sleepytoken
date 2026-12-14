@@ -100,3 +100,43 @@ fn ideas_limit_zero_is_refused() {
         );
     }
 }
+
+/// `--reserve` is named in percent, so `20%` is taken like `20`; a word is still refused.
+#[test]
+fn reserve_takes_a_percent_sign() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A stand-in agent, so the dry run does not depend on one being installed (CI has none).
+    let agent = if cfg!(windows) {
+        r#"["cmd", "/C", "echo", "{prompt}"]"#
+    } else {
+        r#"["sh", "-c", "true", "{prompt}"]"#
+    };
+    let config = tmp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!("[sources]\nonly = [\"markdown\"]\n[agents.fake]\ncommand = {agent}\n"),
+    )
+    .unwrap();
+    let run = |value: &str| {
+        Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+            .env("SLEEPYTOKEN_HOME", tmp.path().join("state"))
+            .env("HOME", tmp.path())
+            .env("NO_COLOR", "1")
+            .arg("--config")
+            .arg(&config)
+            .args(["run", "--dry-run", "--for", "1m", "--reserve", value])
+            .output()
+            .unwrap()
+    };
+    let out = run("20%");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("reserve 20%"), "{stdout}");
+    let out = run("lots");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("is not a percent, like 20 or 20%"));
+}

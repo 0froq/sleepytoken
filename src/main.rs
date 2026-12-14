@@ -85,6 +85,7 @@ enum Cmd {
         #[arg(
             long,
             value_name = "PERCENT",
+            value_parser = percent,
             help = "Keep this % of budget for morning on usage-tracked agents (0-100)"
         )]
         reserve: Option<f64>,
@@ -179,6 +180,18 @@ fn agent_names(names: Vec<String>) -> Vec<String> {
         .map(String::from)
         .collect();
     if trimmed.is_empty() { names } else { trimmed }
+}
+
+/// A percent, written `20` or `20%`: the flag is named in percent, so the sign is fine.
+fn percent(raw: &str) -> std::result::Result<f64, String> {
+    let number = raw
+        .trim()
+        .strip_suffix('%')
+        .unwrap_or(raw.trim())
+        .trim_end();
+    number
+        .parse()
+        .map_err(|_| format!("{raw:?} is not a percent, like 20 or 20%"))
 }
 
 fn pin_text(text: Vec<String>) -> Result<String> {
