@@ -69,7 +69,7 @@ pub fn github(repos: &[PathBuf]) -> Option<Vec<Item>> {
             items.push(Item {
                 source: "GitHub issue".into(),
                 location: url,
-                text: util::cut(&format!("{title}. {body}"), 500),
+                text: util::cut(&title_and_body(title, body), 500),
                 when: parse_time(row.get("updatedAt")),
                 repo: local,
                 weight,
@@ -223,7 +223,7 @@ pub fn linear() -> Option<Vec<Item>> {
                         .and_then(Value::as_str)
                         .unwrap_or("linear")
                         .into(),
-                    text: util::cut(&format!("{title}. {desc}"), 500),
+                    text: util::cut(&title_and_body(title, desc), 500),
                     when: parse_time(n.get("updatedAt")),
                     repo: None,
                     weight: 2.0,
@@ -275,6 +275,23 @@ pub fn jira() -> Option<Vec<Item>> {
     )
 }
 
+/// An issue's title and body as one line: `Add dark mode. The toggle goes in settings`. A title
+/// that already ends a sentence (`Why does login hang?`) gets no second mark, and an issue with no
+/// body is its title alone.
+fn title_and_body(title: &str, body: &str) -> String {
+    let title = title.trim();
+    let body = body.trim();
+    if body.is_empty() {
+        title.to_string()
+    } else if title.is_empty() {
+        body.to_string()
+    } else if title.ends_with(['.', '?', '!', ':', '…']) {
+        format!("{title} {body}")
+    } else {
+        format!("{title}. {body}")
+    }
+}
+
 fn base64(input: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -303,6 +320,25 @@ mod tests {
         assert_eq!(super::base64(b"a@b.c:tok"), "YUBiLmM6dG9r");
         assert_eq!(super::base64(b"ab"), "YWI=");
         assert_eq!(super::base64(b"a"), "YQ==");
+    }
+
+    #[test]
+    fn title_and_body_reads_as_one_line() {
+        use super::title_and_body;
+        assert_eq!(
+            title_and_body("Add dark mode", "The toggle goes in settings"),
+            "Add dark mode. The toggle goes in settings"
+        );
+        assert_eq!(
+            title_and_body("Why does login hang?", "Only on Safari"),
+            "Why does login hang? Only on Safari"
+        );
+        assert_eq!(
+            title_and_body("Why does login hang?", ""),
+            "Why does login hang?"
+        );
+        assert_eq!(title_and_body("Add dark mode", "  \n"), "Add dark mode");
+        assert_eq!(title_and_body("", "Only on Safari"), "Only on Safari");
     }
 
     #[test]
