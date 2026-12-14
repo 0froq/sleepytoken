@@ -67,3 +67,26 @@ fn an_agent_turned_off_in_the_config_is_not_reported_as_unknown() {
     );
     assert!(!stderr.contains("unknown agent"), "{stderr}");
 }
+
+/// A space after a comma, or a trailing comma, does not make a name unknown: `--agents claude, codex`
+/// is read like `--agents claude,codex`.
+#[test]
+fn spaces_and_a_trailing_comma_in_agents_are_not_names() {
+    let root = tempfile::tempdir().unwrap();
+    for list in ["claude, codex", " codex ,claude", "claude,codex,"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+            .env("SLEEPYTOKEN_HOME", root.path())
+            .env("HOME", root.path())
+            .env("PATH", root.path())
+            .args(["run", "--dry-run", "--for", "1h", "--agents", list])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("unknown agent"), "{list:?}: {stderr}");
+        // Neither is installed here, so the night names both as missing.
+        assert!(
+            stderr.contains("no agent in --agents is on PATH"),
+            "{list:?}: {stderr}"
+        );
+    }
+}

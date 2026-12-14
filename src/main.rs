@@ -169,6 +169,18 @@ fn latest_night(cfg: &config::Config, given: Option<PathBuf>) -> Result<PathBuf>
     nights.pop().context("no night has run yet")
 }
 
+/// `--agents claude, codex` and `--agents claude,codex,` name the same two agents as
+/// `--agents claude,codex`. A list with no name in it is kept, so it is reported as unknown.
+fn agent_names(names: Vec<String>) -> Vec<String> {
+    let trimmed: Vec<String> = names
+        .iter()
+        .map(|n| n.trim())
+        .filter(|n| !n.is_empty())
+        .map(String::from)
+        .collect();
+    if trimmed.is_empty() { names } else { trimmed }
+}
+
 fn pin_text(text: Vec<String>) -> Result<String> {
     let text = text.join(" ");
     if text.trim().is_empty() {
@@ -243,7 +255,7 @@ fn real_main(cli: Cli) -> Result<()> {
             let opts = night::Options {
                 prompt,
                 schedule: sched,
-                only_agents: agents,
+                only_agents: agents.map(agent_names),
                 reserve_override: reserve,
                 dry_run,
                 out: out
