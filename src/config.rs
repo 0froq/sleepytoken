@@ -91,6 +91,15 @@ impl Config {
         self.days.unwrap_or(21)
     }
 
+    /// `days = 0` reads nothing: no session, note or TODO comment is that new, so the night
+    /// would find no ideas without saying why.
+    pub fn check_days(&self) -> Result<()> {
+        if self.days == Some(0) {
+            anyhow::bail!("days in config must be at least 1");
+        }
+        Ok(())
+    }
+
     pub fn source_on(&self, name: &str) -> bool {
         if self.sources.skip.iter().any(|s| s == name) {
             return false;

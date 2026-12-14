@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `days = 0` in the config is an error in `sleepytoken run`, `sleepytoken ideas` and `sleepytoken config`, as `max_tasks = 0` is. No session, note or TODO comment is that new, so those sources came back empty without saying why (#267 by @cykaan).
 - A count of one is singular in the rest of the output too, as in the morning report since #158: `1 file`, `1 note`, `1 reminder` and `1 repo` in `sleepytoken ideas`, `read 1 source · 1 snippet → 1 idea` when the night starts, `Came up 1 time` (not `1 time(s)`) for an idea run without a picker, `max 1 task` in the run summary and `1 task` in `sleepytoken config` (#266 by @cykaan).
 - The time limit on the helper commands sleepytoken runs (`gh`, `git`, `sqlite3`, `osascript`, `curl`, `agy usage`) holds when the command leaves a background process behind. Killing the command at its limit did not close its output while that process ran, so sleepytoken waited for it too, as long as it lived (#265 by @cykaan).
 - The Keep and Discard commands in the night report quote a repo or task folder with a space or quote in its path, `git -C ~/'My Projects/app' log …`, so they run when pasted. They broke at the space before (#264 by @cykaan).

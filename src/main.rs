@@ -195,6 +195,7 @@ fn real_main(cli: Cli) -> Result<()> {
             {
                 bail!("--reserve must be between 0 and 100");
             }
+            cfg.check_days()?;
             if run_minutes.is_none() && cfg.run_minutes == Some(0) {
                 bail!("run_minutes in config must be at least 1");
             }
@@ -230,6 +231,7 @@ fn real_main(cli: Cli) -> Result<()> {
             night::run(&cfg, opts)
         }
         Cmd::Ideas { limit, json } => {
+            cfg.check_days()?;
             let every = agents::all(&cfg);
             let (items, reports) = sources::collect(&cfg, &every);
             let done_texts: Vec<String> = tasks::load_history()
