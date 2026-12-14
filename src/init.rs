@@ -376,7 +376,15 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     };
     let mut source_parts = Vec::new();
     if let Some(only) = &cfg.sources.only {
-        source_parts.push(format!("only: {}", marked(only)));
+        // `only = []` turns every source off, so the night has nothing to mine.
+        if only.is_empty() {
+            source_parts.push(format!(
+                "only: {}",
+                ui::amber("nothing (no source is read, so no idea is found)")
+            ));
+        } else {
+            source_parts.push(format!("only: {}", marked(only)));
+        }
     }
     if !cfg.sources.skip.is_empty() {
         source_parts.push(format!("skip: {}", marked(&cfg.sources.skip)));
@@ -611,6 +619,16 @@ daily_requests = 0
         assert!(out.contains("1000 requests/day"));
         assert!(!out.contains("qwen"));
         assert!(!out.contains("ignored"));
+    }
+
+    #[test]
+    fn format_show_flags_an_empty_only_list() {
+        let cfg: Config = toml::from_str("[sources]\nonly = []\n").unwrap();
+        let out = ui::shown(&format_show(&cfg, None).unwrap());
+        assert!(
+            out.contains("only: nothing (no source is read, so no idea is found)"),
+            "{out}"
+        );
     }
 
     #[test]

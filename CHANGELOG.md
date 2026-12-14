@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken config` flags `only = []` under `[sources]`: `only: nothing (no source is read, so no idea is found)`. Before, it showed `only:` with nothing after it, and `ideas` then listed nothing without saying why (#300 by @cykaan).
 - The morning report names the day when an agent's limit lifts on another day, like `at its limit until Wed 09:00` for a used-up weekly window. Before, it said `until 09:00`, which reads as this morning (#299 by @cykaan).
 - `sleepytoken status` names the day of a reset that is not today, like `at its limit until Wed 09:00 (in 70h 12m)` for a used-up weekly window. Before, it showed `until 09:00`, which reads as this morning (#298 by @cykaan).
 - A GitHub issue is tied to your clone of its repository when the clone's folder has another name, like `~/code/api-server` for `foo/api`: the clone whose remote is `foo/api` is used. Before, only a folder named `api` was looked for, so a fix for the issue could not run in the clone and became a build in a folder of its own (#297 by @cykaan).
