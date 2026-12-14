@@ -288,6 +288,7 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     let wake = cfg.wake.as_deref().unwrap_or("08:00");
     validate_wake(wake)?;
     cfg.check_days()?;
+    cfg.check_out()?;
     // `run` fails on this before the night (#147); say so here too instead of `budget 0 tasks`.
     if cfg.max_tasks == Some(0) {
         bail!("max_tasks must be at least 1");

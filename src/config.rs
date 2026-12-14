@@ -100,6 +100,16 @@ impl Config {
         Ok(())
     }
 
+    /// `out = ""` names no folder: the nights would be written in whatever folder sleepytoken
+    /// was started from, and every session would count as one of sleepytoken's own and be
+    /// skipped, since every path starts with the empty one.
+    pub fn check_out(&self) -> Result<()> {
+        if self.out.as_deref().is_some_and(|o| o.trim().is_empty()) {
+            anyhow::bail!("out in config must name a folder, like \"~/sleepytoken\"");
+        }
+        Ok(())
+    }
+
     pub fn source_on(&self, name: &str) -> bool {
         if self.sources.skip.iter().any(|s| s == name) {
             return false;

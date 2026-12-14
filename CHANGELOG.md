@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `out = ""` in the config is refused by `run`, `ideas` and `config` with `out in config must name a folder`. Before, the night was written into whatever folder sleepytoken was started from, and every agent session was skipped as one of sleepytoken's own, since every path starts with the empty one (#292 by @cykaan).
 - `command = []` under a built-in agent, like `[agents.codex]`, keeps that agent's own command. Before, it replaced it with nothing: `status` showed an installed codex as `not installed`, it never ran, and `config` called it a custom command. `config` now says `empty command, the default is used`, and no longer calls an empty command of a custom agent custom (#291 by @cykaan).
 - `sleepytoken pin` queues a task once: pinning the same text again says `already pinned for tonight` and adds nothing. Before, it was queued twice, and the night ran it as two tasks (#290 by @cykaan).
 - A list item struck through whole, like `- ~~a weather map for my runs~~` or `- [ ] ~~Build a token meter~~`, is not an idea: it was crossed out, like a checked box. Before, `ideas` listed it and the picker could choose it. An item with only some words struck stays open (#289 by @cykaan).
