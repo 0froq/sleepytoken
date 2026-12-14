@@ -314,6 +314,20 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
     Cow::Owned(kept.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// A Logseq block property line, like `id:: 6571a2b3-...` or `collapsed:: true`: a name of
+/// letters, digits, `-` or `_`, then `::` and a space or the end of the line. Logseq keeps these
+/// under the block, and they are not part of the task. `see the Foo::bar docs` is not one.
+fn logseq_property(line: &str) -> bool {
+    let Some((name, after)) = line.split_once("::") else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && (after.is_empty() || after.starts_with([' ', '\t']))
+}
+
 pub fn lines_with_ideas(
     body: &str,
     source: &str,
@@ -476,6 +490,7 @@ fn ideas_in_lines(
                 || heading_text(next).is_some()
                 || thematic_break(next)
                 || after_list_marker(next).is_some()
+                || logseq_property(next)
                 || code_fence(next).is_some()
                 || ideas::starts_like_idea(next)
             {
@@ -677,6 +692,24 @@ mod tests {
                 "Build a tiny menu bar token meter",
                 "[#1] Record the demo video",
                 "[#A]Write the post about the night runner",
+            ]
+        );
+        // Block properties under a task are not part of it (#201), but a `::` later in a line is text.
+        let body = "- TODO Build a tiny menu bar token meter\n  id:: 6571a2b3-1c2d-4e5f-8a9b-0c1d2e3f4a5b\n- LATER Write a post about the night runner\n  collapsed:: true\n  - first draft is in the drafts folder\n- NOW Port the notes parser to Rust\n  see the Foo::bar docs\n  collapsed::\n";
+        let items = lines_with_ideas(
+            body,
+            "markdown",
+            "journals/2026_12_13.md",
+            Local::now(),
+            None,
+        );
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Build a tiny menu bar token meter",
+                "Write a post about the night runner",
+                "Port the notes parser to Rust see the Foo::bar docs",
             ]
         );
         // Under an idea heading, a short task is listed as the line it was.
