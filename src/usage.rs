@@ -78,7 +78,7 @@ fn codex_rate_limits_value(path: &Path) -> Option<Value> {
             .lines()
             .rev()
             .filter(|l| l.contains("\"rate_limits\""))
-            .find_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find_map(codex_rate_limits_line)
         {
             return Some(value);
         }
@@ -87,12 +87,18 @@ fn codex_rate_limits_value(path: &Path) -> Option<Value> {
     text.lines()
         .rev()
         .filter(|l| l.contains("\"rate_limits\""))
-        .find_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find_map(codex_rate_limits_line)
+}
+
+fn codex_rate_limits_line(line: &str) -> Option<Value> {
+    let value = serde_json::from_str::<Value>(line).ok()?;
+    find_key(&value, "rate_limits")
+        .filter(|limits| limits.is_object())
+        .cloned()
 }
 
 pub fn codex_file(path: &Path) -> Option<Usage> {
-    let value = codex_rate_limits_value(path)?;
-    let limits = find_key(&value, "rate_limits")?;
+    let limits = codex_rate_limits_value(path)?;
     let window = |key: &str| -> Option<(f64, Option<DateTime<Local>>)> {
         let w = limits.get(key)?;
         let used = w.get("used_percent")?.as_f64()?;
@@ -597,6 +603,54 @@ mod tests {
         .unwrap();
         let usage = codex_file(&file).unwrap();
         assert_eq!(usage.blocked_until.unwrap().timestamp(), future);
+    }
+
+    #[test]
+    fn codex_skips_non_object_rate_limits_after_blocked_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout.jsonl");
+        let future = Local::now().timestamp() + 600;
+        let week = future + 86_400;
+        for padding in [0, 256 * 1024] {
+            std::fs::write(
+                &file,
+                format!(
+                    "{{\"rate_limits\":{{\"primary\":{{\"used_percent\":25.0,\"resets_at\":{future}}}}}}}\n\
+                     {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"primary\":{{\"used_percent\":100.0,\"resets_at\":{future}}},\"secondary\":{{\"used_percent\":7.0,\"resets_at\":{week}}}}}}}}}\n\
+                     {{\"pad\":\"{}\"}}\n\
+                     {{\"message\":\"rate_limits\"}}\n\
+                     {{\"rate_limits\":[]}}\n\
+                     {{\"rate_limits\":false}}\n\
+                     {{\"rate_limits\":1}}\n\
+                     {{\"rate_limits\":\"unknown\"}}\n\
+                     {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"token_count\",\"rate_limits\":null}}}}\n",
+                    "x".repeat(padding)
+                ),
+            )
+            .unwrap();
+            let usage = codex_file(&file).unwrap();
+            assert_eq!(usage.left_percent, Some(0.0));
+            assert_eq!(usage.weekly_left_percent, Some(93.0));
+            assert_eq!(usage.resets_at.unwrap().timestamp(), future);
+            assert_eq!(usage.blocked_until.unwrap().timestamp(), future);
+        }
+    }
+
+    #[test]
+    fn codex_returns_none_without_rate_limits_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout.jsonl");
+        for line in [
+            r#"{"type":"event_msg","payload":{"type":"token_count","rate_limits":null}}"#,
+            r#"{"rate_limits":[]}"#,
+            r#"{"rate_limits":false}"#,
+            r#"{"rate_limits":1}"#,
+            r#"{"rate_limits":"unknown"}"#,
+            r#"{"message":"rate_limits"}"#,
+        ] {
+            std::fs::write(&file, line).unwrap();
+            assert!(codex_file(&file).is_none(), "{line}");
+        }
     }
 
     #[test]
