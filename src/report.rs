@@ -154,6 +154,20 @@ pub(crate) fn guesses(grill: &str) -> Vec<(Option<String>, String)> {
     found
 }
 
+fn agent_end_state(a: &AgentState, end: DateTime<Local>) -> String {
+    if a.retired {
+        if a.failures_in_row >= 3 {
+            "stopped after failures".to_string()
+        } else {
+            "kept its morning reserve".to_string()
+        }
+    } else if let Some(u) = a.blocked_until.filter(|u| *u > end) {
+        format!("at its limit until {}", u.format("%H:%M"))
+    } else {
+        "had budget left".to_string()
+    }
+}
+
 pub fn write(
     night: &Path,
     tasks: &[Task],
@@ -211,13 +225,7 @@ pub fn write(
     }
     s.push_str("## Agents\n\n| Agent | Runs | Minutes | Limits hit | At the end |\n|---|---|---|---|---|\n");
     for a in agents {
-        let state = if a.retired {
-            "stopped after failures".to_string()
-        } else if let Some(u) = a.blocked_until.filter(|u| *u > end) {
-            format!("at its limit until {}", u.format("%H:%M"))
-        } else {
-            "had budget left".to_string()
-        };
+        let state = agent_end_state(a, end);
         s.push_str(&format!(
             "| {} | {} | {} | {} | {} |\n",
             a.agent.name, a.runs, a.minutes, a.limits, state
@@ -398,6 +406,46 @@ mod tests {
         );
         let summary = write(dir.path(), &[], &[], now, now).unwrap();
         assert!(summary.contains(", 0 runs, 0 limits hit · "), "{summary}");
+    }
+
+    #[test]
+    fn report_distinguishes_reserve_from_failure_retirement() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Local::now();
+        let cases = [
+            ("reserved-at-start", 0, 0, "kept its morning reserve"),
+            (
+                "reserved-after-one-failure",
+                1,
+                1,
+                "kept its morning reserve",
+            ),
+            (
+                "reserved-after-two-failures",
+                2,
+                2,
+                "kept its morning reserve",
+            ),
+            ("failed", 3, 3, "stopped after failures"),
+        ];
+        let agents: Vec<_> = cases
+            .iter()
+            .map(|(name, runs, failures, _)| {
+                let mut state = agent_state(name, *runs, 0);
+                state.failures_in_row = *failures;
+                state.retired = true;
+                state
+            })
+            .collect();
+
+        write(dir.path(), &[], &agents, now, now).unwrap();
+        let report = std::fs::read_to_string(dir.path().join("REPORT.md")).unwrap();
+        for (name, runs, _, expected) in cases {
+            assert!(
+                report.contains(&format!("| {name} | {runs} | 0 | 0 | {expected} |\n")),
+                "{report}"
+            );
+        }
     }
 
     #[test]
