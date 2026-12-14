@@ -1,7 +1,9 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
 use walkdir::WalkDir;
 
@@ -68,6 +70,21 @@ pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, us
             if !util::modified_within(path, days) {
                 continue;
             }
+            if path.extension().is_some_and(|e| e == "db") {
+                let location = util::tilde(path);
+                for (when, session) in goose_db(path, days) {
+                    if session
+                        .cwd
+                        .as_deref()
+                        .is_some_and(|c| c.starts_with(skip_under))
+                    {
+                        continue;
+                    }
+                    files += 1;
+                    items.extend(session_items(&agent.name, &location, when, session));
+                }
+                continue;
+            }
             let Some(session) = read_file(path) else {
                 continue;
             };
@@ -80,16 +97,21 @@ pub fn read_agent(agent: &Agent, days: u32, skip_under: &Path) -> (Vec<Item>, us
             }
             files += 1;
             let when = util::mtime(path).unwrap_or_else(Local::now);
-            items.extend(session_items(&agent.name, path, when, session));
+            items.extend(session_items(
+                &agent.name,
+                &util::tilde(path),
+                when,
+                session,
+            ));
         }
     }
     (items, files)
 }
 
-fn session_items(agent: &str, path: &Path, when: DateTime<Local>, s: Session) -> Vec<Item> {
+fn session_items(agent: &str, location: &str, when: DateTime<Local>, s: Session) -> Vec<Item> {
     let repo = s.cwd.as_deref().and_then(git_root);
     let source = format!("{agent} session");
-    let location = util::tilde(path);
+    let location = location.to_string();
     let mut out = Vec::new();
     let mut first = true;
     for text in s.users {
@@ -117,6 +139,86 @@ fn session_items(agent: &str, path: &Path, when: DateTime<Local>, s: Session) ->
             });
         }
     }
+    out
+}
+
+/// The sessions in goose's `sessions.db` (goose 1.10 and later) with messages from the last
+/// `days`, read with `sqlite3`, newest message time first. Only sessions the user ran
+/// (`session_type` `user`) count: subagent and scheduled sessions hold no idea of theirs.
+fn goose_db(path: &Path, days: u32) -> Vec<(DateTime<Local>, Session)> {
+    if util::which("sqlite3").is_none() {
+        return Vec::new();
+    }
+    let since = Local::now().timestamp() - i64::from(days) * 86_400;
+    let query = format!(
+        "select s.id as s, s.working_dir as d, m.role as r, m.content_json as c, \
+         m.created_timestamp as t from messages m join sessions s on s.id = m.session_id \
+         where s.session_type = 'user' and m.created_timestamp >= {since} \
+         and coalesce(m.metadata_json, '') not like '%\"userVisible\":false%' \
+         order by s.id, m.id"
+    );
+    let Some(out) = util::run_capture(
+        Command::new("sqlite3").args(["-readonly", "-json", &path.to_string_lossy(), &query]),
+        Duration::from_secs(20),
+    ) else {
+        return Vec::new();
+    };
+    if !out.ok {
+        return Vec::new();
+    }
+    parse_goose_rows(&out.stdout)
+}
+
+fn parse_goose_rows(raw: &str) -> Vec<(DateTime<Local>, Session)> {
+    // `sqlite3 -json` prints nothing at all when no row matches.
+    let Ok(rows) = serde_json::from_str::<Vec<Value>>(raw) else {
+        return Vec::new();
+    };
+    let mut sessions: Vec<(String, DateTime<Local>, Session)> = Vec::new();
+    for row in &rows {
+        let id = row.get("s").and_then(Value::as_str).unwrap_or_default();
+        if sessions.last().is_none_or(|(last, _, _)| last != id) {
+            sessions.push((
+                id.to_string(),
+                DateTime::<Local>::MIN_UTC.into(),
+                Session::default(),
+            ));
+        }
+        let Some((_, when, session)) = sessions.last_mut() else {
+            continue;
+        };
+        if let Some(dir) = row
+            .get("d")
+            .and_then(Value::as_str)
+            .filter(|d| !d.is_empty())
+        {
+            session.cwd = Some(PathBuf::from(dir));
+        }
+        if let Some(t) = row
+            .get("t")
+            .and_then(Value::as_i64)
+            .and_then(|t| Local.timestamp_opt(t, 0).single())
+        {
+            *when = (*when).max(t);
+        }
+        let content = row
+            .get("c")
+            .and_then(Value::as_str)
+            .and_then(|c| serde_json::from_str::<Value>(c).ok())
+            .unwrap_or(Value::Null);
+        let role = row.get("r").cloned().unwrap_or(Value::Null);
+        absorb(
+            &serde_json::json!({ "role": role, "content": content }),
+            session,
+            0,
+        );
+    }
+    let mut out: Vec<(DateTime<Local>, Session)> = sessions
+        .into_iter()
+        .filter(|(_, _, s)| !s.users.is_empty() && !s.scripted)
+        .map(|(_, when, s)| (when, s))
+        .collect();
+    out.sort_by_key(|(when, _)| std::cmp::Reverse(*when));
     out
 }
 
@@ -530,6 +632,64 @@ mod tests {
         let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
         assert_eq!(files, 1);
         assert_eq!(items[0].text, "add a dark mode toggle to the settings page");
+    }
+
+    #[test]
+    fn reads_goose_sessions_db() {
+        if util::which("sqlite3").is_none() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("sessions.db");
+        let now = Local::now().timestamp();
+        let old = now - 40 * 86_400;
+        let text = |t: &str| format!(r#"[{{"type":"text","text":"{t}"}}]"#);
+        let sql = format!(
+            "create table sessions (id text primary key, session_type text not null default 'user', working_dir text not null);
+             create table messages (id integer primary key autoincrement, message_id text, session_id text not null, role text not null, content_json text not null, created_timestamp integer not null, metadata_json text);
+             insert into sessions values ('20261214_1', 'user', '/home/me/app'), ('20261214_2', 'sub_agent', '/home/me/app'), ('20261101_1', 'user', '/home/me/old');
+             insert into messages (session_id, role, content_json, created_timestamp, metadata_json) values
+               ('20261214_1', 'user', '{a}', {now}, '{{\"userVisible\":true,\"agentVisible\":true}}'),
+               ('20261214_1', 'user', '{h}', {now}, '{{\"userVisible\":false,\"agentVisible\":true}}'),
+               ('20261214_1', 'assistant', '{b}', {now}, null),
+               ('20261214_2', 'user', '{c}', {now}, null),
+               ('20261101_1', 'user', '{d}', {old}, null);",
+            a = text("add a dark mode toggle to the settings page"),
+            h = text("a hidden note the agent added for itself"),
+            b = text("Added the toggle in settings.tsx."),
+            c = text("search the repo for every caller of parse_config"),
+            d = text("an idea from last month that is out of the window"),
+        );
+        let made = Command::new("sqlite3").arg(&db).arg(&sql).output().unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+
+        let found = goose_db(&db, 21);
+        assert_eq!(found.len(), 1, "only the user's session in the window");
+        let s = &found[0].1;
+        assert_eq!(s.users, ["add a dark mode toggle to the settings page"]);
+        assert_eq!(
+            s.last_assistant.as_deref(),
+            Some("Added the toggle in settings.tsx.")
+        );
+        assert_eq!(s.cwd.as_deref(), Some(Path::new("/home/me/app")));
+
+        let mut agent = crate::agents::all(&crate::config::Config::default())
+            .into_iter()
+            .find(|a| a.name == "goose")
+            .unwrap();
+        for s in &mut agent.sessions {
+            s.dir = root.path().display().to_string();
+        }
+        let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
+        assert_eq!(files, 1);
+        assert_eq!(items[0].text, "add a dark mode toggle to the settings page");
+        assert!(items[0].location.ends_with("sessions.db"));
+        // An empty database is no session, not an error.
+        assert!(parse_goose_rows("").is_empty());
     }
 
     #[test]

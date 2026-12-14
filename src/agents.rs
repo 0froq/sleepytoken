@@ -203,7 +203,8 @@ const BUILTINS: &[Builtin] = &[
         name: "goose",
         command: &["goose", "run", "-t", "{prompt}"],
         limits: &[r"(?i)credits exhausted"],
-        sessions: &[("~/.local/share/goose/sessions", &["jsonl"], None)],
+        // `sessions.db` since goose 1.10; the `.jsonl` files of older versions stay on disk.
+        sessions: &[("~/.local/share/goose/sessions", &["jsonl", "db"], None)],
         usage: UsageKind::None,
     },
     Builtin {
