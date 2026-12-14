@@ -212,6 +212,11 @@ pub fn bear() -> Option<(Vec<Item>, usize)> {
 /// Bear notes, as `sqlite3 -json` prints them, changed in the last 120 days: the same window as
 /// Apple Notes and what the README says (#95). Bear stores dates as seconds since 2001-01-01.
 fn parse_bear_rows(raw: &str, now: DateTime<Local>) -> Option<(Vec<Item>, usize)> {
+    // `sqlite3 -json` prints nothing at all, not `[]`, when no row matches: Bear is there with
+    // no notes to read, which is 0 notes, not a missing source.
+    if raw.trim().is_empty() {
+        return Some((Vec::new(), 0));
+    }
     let rows: Vec<Value> = serde_json::from_str(raw).ok()?;
     let cutoff = now - chrono::Duration::days(120);
     let mut items = Vec::new();
@@ -591,6 +596,17 @@ mod tests {
             "{}",
             todo[0].location
         );
+    }
+
+    #[test]
+    fn parse_bear_rows_reads_no_output_as_no_notes() {
+        // What `sqlite3 -json` prints when every note is trashed or archived.
+        let (items, notes) = parse_bear_rows("", Local::now()).unwrap();
+        assert!(items.is_empty());
+        assert_eq!(notes, 0);
+        assert!(parse_bear_rows("\n", Local::now()).is_some());
+        // Output that is not JSON still means the read failed.
+        assert!(parse_bear_rows("Error: no such table: ZSFNOTE", Local::now()).is_none());
     }
 
     #[test]

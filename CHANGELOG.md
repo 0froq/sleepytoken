@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken ideas` lists Bear as `Bear  0  0 notes` when no note is left to read, for example when every note is trashed or archived. `sqlite3 -json` prints nothing at all for no rows, not `[]`, so Bear was dropped from the list as if it were not installed (#260 by @cykaan).
 - *Guessed answers* in the morning report name the right question when it is numbered with a dash, like `### Q1 - Who is it for?` or `5 - Who pays?` (a long dash too), which no longer keeps the dash, or followed by a note in brackets, like `**2. Which stack?** (decides the rest)`. Before, such a line was not read as a question, so its guess was listed under the question before it (#259 by @cykaan).
 - *Guessed answers* in the morning report skip `~~~` code blocks in `GRILL.md`, as they skip ``` blocks, so a `Source: guess` line quoted in an example is not counted. A ``` line inside a `~~~` block no longer ends it (#258 by @cykaan).
 - *Guessed answers* in the morning report read the `Source: guess` line the way agents write it: `*Source:* guess`, `Source: _guess_` and `Source: guess` followed by a long dash and a note count, and the dash no longer starts the note. A source file whose name starts like the mark, such as `nonexistent.md` or `guesses.md`, is no longer counted as a guess (#257 by @cykaan).
