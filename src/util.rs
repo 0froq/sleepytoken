@@ -257,10 +257,23 @@ pub fn run_capture(cmd: &mut Command, limit: Duration) -> Option<Output> {
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
+    // The reader fills a shared buffer instead of being joined: a process the command left
+    // running in the background keeps the pipe open after the command itself has exited or been
+    // killed, and reading to the end would then wait for that process too, however long it runs.
+    let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (done_tx, done) = std::sync::mpsc::channel::<()>();
+    let filling = std::sync::Arc::clone(&buf);
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = stdout.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            if let Ok(mut b) = filling.lock() {
+                b.extend_from_slice(&chunk[..n]);
+            }
+        }
+        let _ = done_tx.send(());
     });
     let start = Instant::now();
     let status = loop {
@@ -274,7 +287,10 @@ pub fn run_capture(cmd: &mut Command, limit: Duration) -> Option<Output> {
             }
         }
     };
-    let buf = reader.join().unwrap_or_default();
+    // Once the command has exited or been killed, give the pipe a moment to drain, then take
+    // what came.
+    let _ = done.recv_timeout(Duration::from_secs(2));
+    let buf = buf.lock().map(|b| b.clone()).unwrap_or_default();
     Some(Output {
         ok: status.is_some_and(|s| s.success()),
         stdout: String::from_utf8_lossy(&buf).into_owned(),
@@ -493,6 +509,33 @@ mod tests {
             read_text(&path, text.len() as u64).as_deref(),
             Some(text.as_str())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_capture_stops_at_its_limit_when_a_child_keeps_the_output_open() {
+        // `sh` starts a background `sleep` that inherits stdout, then waits too long itself.
+        let start = Instant::now();
+        let out = run_capture(
+            Command::new("sh").args(["-c", "echo started; sleep 30 & sleep 30"]),
+            Duration::from_millis(300),
+        )
+        .unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(!out.ok);
+        assert_eq!(out.stdout, "started\n");
+        // A command that finishes in time still gives all its output.
+        let out = run_capture(
+            Command::new("sh").args(["-c", "echo one; echo two"]),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(out.ok);
+        assert_eq!(out.stdout, "one\ntwo\n");
     }
 
     #[test]

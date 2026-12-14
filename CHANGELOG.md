@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The time limit on the helper commands sleepytoken runs (`gh`, `git`, `sqlite3`, `osascript`, `curl`, `agy usage`) holds when the command leaves a background process behind. Killing the command at its limit did not close its output while that process ran, so sleepytoken waited for it too, as long as it lived (#265 by @cykaan).
 - The Keep and Discard commands in the night report quote a repo or task folder with a space or quote in its path, `git -C ~/'My Projects/app' log …`, so they run when pasted. They broke at the space before (#264 by @cykaan).
 - A GitHub or Linear issue reads `Why does login hang? Only on Safari` in `sleepytoken ideas`, not `Why does login hang?. Only on Safari`, and an issue with no description is its title alone, without a trailing `.` (#263 by @cykaan).
 - A limit message that gives its reset as a JavaScript date, `try again at 2026-12-14T09:00:05.000Z`, or with an offset, `resets at 2026-12-14T12:00:05+03:00`, is read as that reset time. Only whole seconds with `UTC` or `Z` were read, so the agent was retried after `retry_minutes` instead (#262 by @cykaan).
