@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When an agent could not pick the night's work, the log says why in words, like `could not pick: the reply had no JSON list`. Before, it showed the outcome's Rust name, `could not pick: Failed("the reply had no JSON list")` (#295 by @cykaan).
 - An image name at a scale, like `logo@2x.png` or `hero@1.5x.jpg`, stays in an idea. Before, it was taken for an email address and shown as `[redacted]`. An address like `me@2x.io` is still hidden (#294 by @cykaan).
 - `--agents claude, codex`, with a space after the comma, and `--agents claude,codex,` name the same two agents as `--agents claude,codex`. Before, the night stopped with `unknown agent ' codex'` or `unknown agent ''` (#293 by @cykaan).
 - `out = ""` in the config is refused by `run`, `ideas` and `config` with `out in config must name a folder`. Before, the night was written into whatever folder sleepytoken was started from, and every agent session was skipped as one of sleepytoken's own, since every path starts with the empty one (#292 by @cykaan).
