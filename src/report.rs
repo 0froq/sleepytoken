@@ -263,8 +263,8 @@ pub fn write(
         match (&t.branch, &t.repo) {
             (Some(b), Some(repo)) => s.push_str(&format!(
                 "Keep: `git -C {repo} log {b}` and merge it yourself · Continue: `sleepytoken pin \"continue {dir}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
-                repo = util::tilde(repo),
-                dir = util::tilde(&t.dir),
+                repo = util::shell_path(repo),
+                dir = util::shell_path(&t.dir),
             )),
             _ => s.push_str(&format!(
                 "Keep: it is already in the folder · Continue: `sleepytoken pin \"continue {dir}\"` · Discard: delete `{dir}`\n",

@@ -27,6 +27,23 @@ pub fn tilde(path: &Path) -> String {
     }
 }
 
+/// [`tilde`], quoted for a shell when it needs it, so a command built with it can be pasted as
+/// is: `~/'My Projects/app'`. The `~/` stays outside the quotes, where the shell expands it.
+pub fn shell_path(path: &Path) -> String {
+    let short = tilde(path);
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric() || "/._-+@%,:=".contains(c) || (cfg!(windows) && c == '\\')
+    };
+    let (head, rest) = match short.strip_prefix("~/") {
+        Some(rest) => ("~/", rest),
+        None => ("", short.as_str()),
+    };
+    if !rest.is_empty() && rest.chars().all(plain) {
+        return short;
+    }
+    format!("{head}'{}'", rest.replace('\'', "'\\''"))
+}
+
 pub fn state_dir() -> PathBuf {
     match std::env::var_os("SLEEPYTOKEN_HOME") {
         Some(dir) => PathBuf::from(dir),
@@ -476,6 +493,19 @@ mod tests {
             read_text(&path, text.len() as u64).as_deref(),
             Some(text.as_str())
         );
+    }
+
+    #[test]
+    fn shell_paths_are_quoted_only_when_they_need_it() {
+        let home = home();
+        assert_eq!(shell_path(&home.join("code/app")), "~/code/app");
+        assert_eq!(
+            shell_path(&home.join("My Projects/app")),
+            "~/'My Projects/app'"
+        );
+        assert_eq!(shell_path(&home.join("Kaan's app")), "~/'Kaan'\\''s app'");
+        assert_eq!(shell_path(Path::new("/srv/app")), "/srv/app");
+        assert_eq!(shell_path(Path::new("/srv/my app")), "'/srv/my app'");
     }
 
     #[test]
