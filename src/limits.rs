@@ -98,7 +98,7 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let within = re(
         &IN,
-        r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|wait|pausing [^.\n]{0,40}?\bfor)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)",
+        r"(?i)(?:try again in|resets? in|refresh(?:es)? in|available in|retry in|retry after|try again after|wait|pausing [^.\n]{0,40}?\bfor)\s+((?:\d+(?:\.\d+)?\s*[a-z]+(?:[\s,]+(?:and\s+)?)?)+)",
     )?;
     if let Some(c) = within.captures_iter(text).last() {
         // `[a-z]+` stops at a digit, so Go-style spans like `1h30m`, `6m0s`
@@ -372,6 +372,13 @@ mod tests {
         assert_eq!(t, now + Duration::seconds(90));
         let t = parse_reset("it will fully refresh in 4 hours, 58 minutes.", now).unwrap();
         assert_eq!(t, now + Duration::minutes(4 * 60 + 58));
+        // Azure OpenAI
+        let t = parse_reset("Please retry after 6 seconds.", now).unwrap();
+        assert_eq!(t, now + Duration::seconds(6));
+        let t = parse_reset("Rate limited. Try again after 2 minutes.", now).unwrap();
+        assert_eq!(t, now + Duration::seconds(120));
+        // Qwen: no span, no reset
+        assert_eq!(parse_reset("Please retry after the reset time", now), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Azure OpenAI's limit line, `Please retry after 6 seconds.`, sets the wake-up six seconds on, and `try again after 2 minutes` is read the same way. Before, `retry after` was not read, so the night waited `retry_minutes` instead. Qwen's `retry after the reset time`, with no span, is still not a wait (#229).
 - `run --agents codex` with `[agents.codex] enabled = false` in the config fails with `'codex' is disabled in the config (enabled = false) in --agents`. Before, it said `unknown agent 'codex'`, though `sleepytoken config` shows codex as `disabled`. A name the config does not know still gets the `unknown agent` message (#231).
 - `run --out=~/nights` writes to `$HOME/nights`, like `out = "~/nights"` in the config. Before, the shell left a `~` after `=` as it was, so a folder named `~` was made in the current directory. A path without `~` is used as is (#230).
 - `sleepytoken config` marks a `picker` that names no agent, like a mistyped `picker = "codx"`, with `(unknown agent, not used)`. Before, it showed the name as if it were applied, while the night passed it over and let the usual order choose the agent that picks the work (#222, #227 by @cykaan).
