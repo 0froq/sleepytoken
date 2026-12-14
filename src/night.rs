@@ -42,7 +42,14 @@ pub struct AgentState {
     pub limits: u32,
     pub failures_in_row: u32,
     pub retired: bool,
-    pub minutes: i64,
+    pub worked: chrono::Duration,
+}
+
+impl AgentState {
+    pub(crate) fn record_run(&mut self, elapsed: chrono::Duration) {
+        self.runs += 1;
+        self.worked += elapsed;
+    }
 }
 
 struct Shared {
@@ -249,7 +256,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
                 limits: 0,
                 failures_in_row: 0,
                 retired: reserved,
-                minutes: 0,
+                worked: chrono::Duration::zero(),
             }
         })
         .collect();
@@ -842,8 +849,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
 
         let mut s = lock();
         let st = &mut s.agents[i];
-        st.runs += 1;
-        st.minutes += (Local::now() - started).num_minutes();
+        st.record_run(Local::now() - started);
         let ended_externally = match &outcome {
             Outcome::Timeout(at) => *at >= sched.wake || runner::stopped(),
             _ => false,

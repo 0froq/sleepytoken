@@ -232,9 +232,10 @@ pub fn write(
     s.push_str("## Agents\n\n| Agent | Runs | Minutes | Limits hit | At the end |\n|---|---|---|---|---|\n");
     for a in agents {
         let state = agent_end_state(a, end);
+        let minutes = (a.worked.num_seconds() + 30) / 60;
         s.push_str(&format!(
-            "| {} | {} | {} | {} | {} |\n",
-            a.agent.name, a.runs, a.minutes, a.limits, state
+            "| {} | {} | {minutes} | {} | {} |\n",
+            a.agent.name, a.runs, a.limits, state
         ));
     }
     s.push_str("\n## Work\n");
@@ -375,7 +376,7 @@ mod tests {
             limits,
             failures_in_row: 0,
             retired: false,
-            minutes: 0,
+            worked: chrono::Duration::zero(),
         }
     }
 
@@ -433,6 +434,24 @@ mod tests {
         );
         let summary = write(dir.path(), &[], &[], now, now).unwrap();
         assert!(summary.contains(", 0 runs, 0 limits hit · "), "{summary}");
+    }
+
+    #[test]
+    fn minutes_round_the_total_time_across_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Local::now();
+        let mut slow = agent_state("slow", 0, 0);
+        let mut fast = agent_state("fast", 0, 0);
+        for _ in 0..2 {
+            slow.record_run(chrono::Duration::seconds(50));
+            fast.record_run(chrono::Duration::seconds(40));
+        }
+
+        write(dir.path(), &[], &[slow, fast], now, now).unwrap();
+        let report = std::fs::read_to_string(dir.path().join("REPORT.md")).unwrap();
+        assert!(report.contains("| Agent | Runs | Minutes |"), "{report}");
+        assert!(report.contains("| slow | 2 | 2 | 0 |"), "{report}");
+        assert!(report.contains("| fast | 2 | 1 | 0 |"), "{report}");
     }
 
     #[test]
