@@ -104,7 +104,10 @@ fn pin_continue_resolves_relative_task_folder() {
     let queue = std::fs::read_to_string(home.join("queue.md")).unwrap();
     let queued_task = std::path::Path::new(queue.trim().strip_prefix("- continue ").unwrap());
     assert!(queued_task.is_absolute(), "queued task: {queue}");
-    assert_eq!(queued_task, task);
+    assert_eq!(
+        queued_task.canonicalize().unwrap(),
+        task.canonicalize().unwrap()
+    );
     assert_eq!(
         std::fs::read_to_string(queued_task.join("TASK.md")).unwrap(),
         task_md
