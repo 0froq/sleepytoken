@@ -269,6 +269,10 @@ fn real_main(cli: Cli) -> Result<()> {
             night::run(&cfg, opts)
         }
         Cmd::Ideas { limit, json } => {
+            // With 0 every source is read and no idea is shown, without a word why.
+            if limit == 0 {
+                bail!("--limit must be at least 1");
+            }
             cfg.check_days()?;
             cfg.check_out()?;
             let every = agents::all(&cfg);

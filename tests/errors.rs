@@ -74,3 +74,29 @@ fn an_existing_night_folder_keeps_the_running_messages() {
         assert!(stderr.contains(expected), "{cmd} stderr: {stderr}");
     }
 }
+
+/// `ideas --limit 0` would read every source and show nothing; it is refused before any is read,
+/// as `run --max-tasks 0` is.
+#[test]
+fn ideas_limit_zero_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["ideas", "--limit", "0"][..],
+        &["ideas", "--limit", "0", "--json"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+            .env("SLEEPYTOKEN_HOME", tmp.path().join("state"))
+            .env("HOME", tmp.path())
+            .env("NO_COLOR", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("--limit must be at least 1"),
+            "{args:?} stderr: {stderr}"
+        );
+    }
+}
