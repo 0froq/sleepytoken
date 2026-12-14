@@ -411,7 +411,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let graph = tmp.path().join("logseq");
         let internal = graph.join("logseq");
-        let page = graph.join("pages/ideas.md");
+        // Joined part by part: the location is compared as text, and on Windows a `/` inside a
+        // joined part stays a `/` while the reader's path has `\`.
+        let page = graph.join("pages").join("ideas.md");
         std::fs::create_dir_all(graph.join("pages")).unwrap();
         std::fs::create_dir_all(internal.join("bak/pages/ideas")).unwrap();
         std::fs::create_dir_all(internal.join("version-files/base/pages")).unwrap();
