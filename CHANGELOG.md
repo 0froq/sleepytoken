@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A secret written with quotes is hidden whole: `"password": "hunter2"` in JSON, `'api_key': '...'`, and a quoted value with spaces, like `password = "correct horse battery staple"`. Before, a quote between the key and the `:` stopped the match, and a quoted value was hidden only up to its first space (#341, #387 by @emreocell).
+- `SECRET_KEY=...` and `PRIVATE_KEY: ...`, in any case and with `_` or `-`, are hidden like `client_secret: ...`. `primary_key: id` and `foreign_key: user_id` are left alone (#343, #387 by @emreocell).
+- The password in a URL, like `postgres://app:hunter2@localhost:5432/app` or `redis://:s3cretpw@127.0.0.1:6379/0`, is hidden and the rest of the URL kept. Before, it was hidden only when the host looked like an email domain, so `localhost` and IP addresses let it through. A URL with a user and no password, like `ssh://git@github.com/acme/web`, is no longer taken for an email address (#344, #387 by @emreocell).
 - Two ideas that share only common words, like `Write tests for the parser` and `Write tests for the exporter`, stay two ideas: words like `the`, `for`, `and` and `with` no longer count when ideas are compared. Before, they were merged into one idea with `×2`, and once a night finished one, the other was dropped as done (#349, #386 by @emreocell).
 - Two ideas that name different numbers, like `Upgrade the API server to Node 20` and `... to Node 22`, or `v2` and `v3`, stay two ideas. Before, words of two letters or less, numbers included, were dropped, so they were merged into one idea with `×2` (#354, #386 by @emreocell).
 - `status --json` gives Claude's `note` from the same message as its `blocked_until`, the limit that lifts last. Before, with a 5-hour limit in an older session and a weekly one in a newer session, it said blocked until the weekly reset with the 5-hour message as the reason, since `note` was taken from the oldest session read (#374, #385 by @emreocell).

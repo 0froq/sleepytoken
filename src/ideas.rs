@@ -90,7 +90,11 @@ pub fn redact(text: &str) -> String {
             r"hf_[A-Za-z0-9]{30,}",
             r"AIza[0-9A-Za-z_\-]{30,}",
             r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}",
-            r"(?i)(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+",
+            // A secret after its key name: `password: ...`, `SECRET_KEY=...`, and in JSON or
+            // a dict, `"password": "..."`. A quoted value is hidden up to its closing quote,
+            // spaces and escaped quotes like `\"` included. `primary_key` and `foreign_key` are not secrets, so the names
+            // ending in `key` are listed one by one.
+            r#"(?i)["']?(?:password|passwd|secret[_-]?key|private[_-]?key|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
@@ -101,7 +105,16 @@ pub fn redact(text: &str) -> String {
     // names are words, while keys, base64 and commit hashes carry digits.
     static LONG: OnceLock<Option<Regex>> = OnceLock::new();
     let long = LONG.get_or_init(|| Regex::new(r"[A-Za-z0-9+/=_\-]{40,}").ok());
-    let mut out = text.to_string();
+    // The password in a URL, `scheme://user:password@host`: the rest of the URL stays, so
+    // `postgres://app:hunter2@localhost:5432/app` still says which database it is. As in a
+    // browser, the password runs to the last `@` before the host, so `ab@cd` is hidden whole.
+    static URL_PASSWORD: OnceLock<Option<Regex>> = OnceLock::new();
+    let url_password = URL_PASSWORD
+        .get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.\-]*://[^\s:/@?#]*:)[^\s/?#]*@").ok());
+    let mut out = match url_password {
+        Some(re) => re.replace_all(text, "${1}[redacted]@").into_owned(),
+        None => text.to_string(),
+    };
     for re in patterns {
         out = re.replace_all(&out, "[redacted]").into_owned();
     }
@@ -119,9 +132,15 @@ pub fn redact(text: &str) -> String {
         .ok()
     });
     if let Some(email) = email {
+        let before = out.clone();
         out = email
-            .replace_all(&out, |c: &regex::Captures| {
-                if scale.as_ref().is_some_and(|re| re.is_match(&c[0])) {
+            .replace_all(&before, |c: &regex::Captures| {
+                let start = c.get(0).map_or(0, |m| m.start());
+                // `git@github.com` in `ssh://git@github.com/acme/web` is the user of a URL
+                // with no password, not an address.
+                if scale.as_ref().is_some_and(|re| re.is_match(&c[0]))
+                    || before[..start].ends_with("://")
+                {
                     c[0].to_string()
                 } else {
                     "[redacted]".to_string()
@@ -330,6 +349,113 @@ mod tests {
     }
 
     #[test]
+    fn redacts_quoted_secrets_whole() {
+        for (text, secret) in [
+            (
+                r#"Remove "password": "hunter2" from the staging seed file"#,
+                "hunter2",
+            ),
+            (
+                r#"Move password = "correct horse battery staple" into the vault"#,
+                "horse battery staple",
+            ),
+            (
+                "Set 'api_key': 'abc def ghi' in the test config",
+                "abc def ghi",
+            ),
+            (
+                "Rotate the db user, password: hunter2hunter2 leaked in chat",
+                "hunter2",
+            ),
+        ] {
+            let out = redact(text);
+            assert!(!out.contains(secret), "{secret} survived: {out}");
+        }
+        assert_eq!(
+            redact(r#"Move password = "correct horse battery staple" into the vault"#),
+            "Move [redacted] into the vault"
+        );
+        assert_eq!(
+            redact(r#"Drop {"password":"hunter2","user":"app"} from the seed"#),
+            r#"Drop {[redacted],"user":"app"} from the seed"#
+        );
+        // An escaped quote does not end the value.
+        assert_eq!(
+            redact(r#"Seed password="ab\"cd ef" then restart"#),
+            "Seed [redacted] then restart"
+        );
+        assert_eq!(
+            redact(r"Seed token='ab\'cd ef' then restart"),
+            "Seed [redacted] then restart"
+        );
+    }
+
+    #[test]
+    fn redacts_secret_and_private_keys_but_not_table_keys() {
+        assert_eq!(
+            redact(concat!(
+                "Move SECRET_",
+                "KEY=",
+                "Zq7pL2xV",
+                "w9TnR4bK",
+                " into the vault for the staging app"
+            )),
+            "Move [redacted] into the vault for the staging app"
+        );
+        assert_eq!(
+            redact(concat!(
+                "Rotate PRIVATE_",
+                "KEY: ",
+                "9fK2mQ7x",
+                "Lp3RtW8v",
+                " before the audit"
+            )),
+            "Rotate [redacted] before the audit"
+        );
+        assert_eq!(
+            redact(concat!(
+                "Rotate private-",
+                "key=",
+                "9fK2mQ7x",
+                "Lp3RtW8v",
+                " before the audit"
+            )),
+            "Rotate [redacted] before the audit"
+        );
+        for text in [
+            "Add a foreign_key: user_id column",
+            "Set primary_key: id on the orders table",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+    }
+
+    #[test]
+    fn redacts_the_password_in_a_url() {
+        assert_eq!(
+            redact("Run the migration test against postgres://app:hunter2@localhost:5432/app"),
+            "Run the migration test against postgres://app:[redacted]@localhost:5432/app"
+        );
+        assert_eq!(
+            redact("Point the cache worker at redis://:s3cretpw@127.0.0.1:6379/0 for the load run"),
+            "Point the cache worker at redis://:[redacted]@127.0.0.1:6379/0 for the load run"
+        );
+        // An `@` in the password: the host is after the last one.
+        assert_eq!(
+            redact("Run it against postgres://app:ab@cd:ef@localhost:5432/db today"),
+            "Run it against postgres://app:[redacted]@localhost:5432/db today"
+        );
+        for text in [
+            "Mirror https://github.com/acme/web to the backup host",
+            "Clone ssh://git@github.com/acme/web into the sandbox",
+            "Open http://localhost:8080/admin after the build",
+            "Open http://localhost:8080?next=home@top after the build",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+    }
+
+    #[test]
     fn long_names_without_digits_are_not_secrets() {
         for text in [
             "Refactor src/components/dashboard/RevenueChartWidget.tsx to hooks",
@@ -362,6 +488,8 @@ mod tests {
             "AIzaabcdefghijklmnopqrstuvwxyz0123456",
             "Bearer abcdefghijklmnopqrstuv",
             "password: hunter2hunter2",
+            concat!("SECRET_", "KEY=", "Zq7pL2xV", "w9TnR4bK"),
+            concat!("PRIVATE_", "KEY: ", "9fK2mQ7x", "Lp3RtW8v"),
             "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlq",
             "a.b@example.com",
         ] {
