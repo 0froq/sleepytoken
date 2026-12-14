@@ -358,12 +358,22 @@ fn real_main(cli: Cli) -> Result<()> {
         Cmd::Pin { text } => {
             let text = pin_text(text)?;
             let path = night::queue_path();
+            // The same thing pinned twice would run as two tasks tonight.
+            let line = text.replace('\n', " ");
+            let queued = std::fs::read_to_string(&path).unwrap_or_default();
+            if tasks::queue_items(&queued)
+                .iter()
+                .any(|item| item == line.trim())
+            {
+                ui::ok(&format!("already pinned for tonight: {}", line.trim()));
+                return Ok(());
+            }
             std::fs::create_dir_all(path.parent().unwrap_or(&util::state_dir()))?;
             let mut f = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&path)?;
-            writeln!(f, "- {}", text.replace('\n', " "))?;
+            writeln!(f, "- {line}")?;
             ui::ok(&format!("pinned for tonight: {text}"));
             Ok(())
         }
