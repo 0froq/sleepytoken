@@ -56,22 +56,34 @@ fn detected(agent: &agents::Agent) -> DetectedAgent {
     }
 }
 
+fn existing_note_dirs(candidates: &[&str]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for candidate in candidates {
+        let expanded = util::expand(candidate);
+        if !expanded.is_dir() {
+            continue;
+        }
+        let real = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+        if seen.insert(real) {
+            found.push((*candidate).to_string());
+        }
+    }
+    found
+}
+
 pub fn probe_env() -> Probe {
     let agents = agents::all(&Config::default())
         .iter()
         .filter(|a| a.path.is_some())
         .map(detected)
         .collect();
-    let markdown_dirs = [
+    let markdown_dirs = existing_note_dirs(&[
         "~/notes",
         "~/Notes",
         "~/Documents/notes",
         "~/Documents/Notes",
-    ]
-    .into_iter()
-    .filter(|candidate| util::expand(candidate).is_dir())
-    .map(String::from)
-    .collect();
+    ]);
     Probe {
         agents,
         markdown_dirs,
@@ -739,5 +751,23 @@ command = ["my-agent", "--prompt", "{prompt}"]
 
         assert!(run_init(&path, true, false).is_err());
         run_init(&path, true, true).unwrap();
+    }
+
+    #[test]
+    fn existing_note_dirs_deduplicates_canonical_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        let alias = tmp.path().join("notes-link");
+        std::fs::create_dir(&notes).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&notes, &alias).unwrap();
+        #[cfg(windows)]
+        let _ = std::os::windows::fs::symlink_dir(&notes, &alias);
+
+        let notes_s = notes.to_string_lossy().into_owned();
+        let alias_s = alias.to_string_lossy().into_owned();
+        let missing_s = tmp.path().join("missing").to_string_lossy().into_owned();
+        let kept = existing_note_dirs(&[notes_s.as_str(), alias_s.as_str(), missing_s.as_str()]);
+        assert_eq!(kept, vec![notes_s]);
     }
 }
