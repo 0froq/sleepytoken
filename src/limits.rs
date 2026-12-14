@@ -4,7 +4,6 @@ use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone};
 use regex::Regex;
 
 pub const COMMON_PATTERNS: &[&str] = &[
-    r"(?i)usage limit",
     r"(?i)hit your (?:[\w-]+ ){0,3}limit",
     r"(?i)\blimit reached",
     r"(?i)rate[- ]limit(?:ed| exceeded| reached)",
@@ -271,6 +270,8 @@ mod tests {
         assert!(m.hit("Error: 429 Too Many Requests", ExitStatus::Failed, 30));
         assert!(m.hit("You've hit your monthly spend limit · your Fable limit resets Nov 25 at 9am (Europe/Istanbul). Switch to another model to continue.", ExitStatus::Failed, 120));
         assert!(!m.hit("all done", ExitStatus::Failed, 8));
+        let reply = "Added a usage limit to each API key. Tests pass.";
+        assert!(!m.hit(reply, ExitStatus::Ok, reply.len() as u64));
         let long = format!(
             "{}\nadded a rate limiter, fixed usage limit docs",
             "x".repeat(5000)
