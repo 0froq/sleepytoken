@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Two ideas that share only common words, like `Write tests for the parser` and `Write tests for the exporter`, stay two ideas: words like `the`, `for`, `and` and `with` no longer count when ideas are compared. Before, they were merged into one idea with `×2`, and once a night finished one, the other was dropped as done (#349, #386 by @emreocell).
+- Two ideas that name different numbers, like `Upgrade the API server to Node 20` and `... to Node 22`, or `v2` and `v3`, stay two ideas. Before, words of two letters or less, numbers included, were dropped, so they were merged into one idea with `×2` (#354, #386 by @emreocell).
 - `status --json` gives Claude's `note` from the same message as its `blocked_until`, the limit that lifts last. Before, with a 5-hour limit in an older session and a weekly one in a newer session, it said blocked until the weekly reset with the 5-hour message as the reason, since `note` was taken from the oldest session read (#374, #385 by @emreocell).
 - A Codex subagent's session, one whose `session_meta` names a `subagent` source, is not read for ideas. Before, the prompts the parent agent wrote for it, like `Read src/invoices/ and list every function that builds a table row`, were listed as your ideas (#376, #390 by @athrvd77).
 - A prompt in a Codex session that was compacted is read once. Before, each compaction's `compacted` line, which repeats the prompts so far, was read as new turns, so a prompt typed once in a session compacted twice showed `×3` in `ideas` and ranked above the prompt the session was about (#379, #384 by @emreocell).

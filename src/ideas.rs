@@ -143,15 +143,45 @@ pub fn redact(text: &str) -> String {
     out
 }
 
+/// Common words that say nothing about what an idea is: `Write tests for the parser` and
+/// `Write tests for the exporter` are told apart by `parser` and `exporter`, not `for` and `the`.
+const FILLER_WORDS: &[&str] = &[
+    "and", "are", "but", "for", "from", "into", "its", "onto", "our", "than", "that", "the",
+    "their", "then", "these", "this", "those", "was", "were", "with", "your",
+];
+
+fn has_digit(word: &str) -> bool {
+    word.chars().any(|c| c.is_ascii_digit())
+}
+
+/// `text` without the `(under "Heading") ` that the notes sources put before a task. Every
+/// task under one heading carries the same words there, so leaving them in would make two
+/// different tasks under `# Ideas` look alike.
+fn without_context(text: &str) -> &str {
+    text.strip_prefix("(under \"")
+        .and_then(|rest| rest.find("\") ").map(|end| &rest[end + 3..]))
+        .unwrap_or(text)
+}
+
+/// The words of `text` that tell one idea from another, lowercased. A short word is kept
+/// when it has a digit in it, like `20` or `v2`: `Node 20` and `Node 22` are two tasks.
 fn words(text: &str) -> HashSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 2)
+    without_context(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2 || has_digit(w))
         .map(str::to_lowercase)
+        .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
         .collect()
 }
 
 fn similar(a: &HashSet<String>, b: &HashSet<String>) -> bool {
     if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    // Two texts that both name versions or numbers, and no number in common, are about
+    // different things however many other words they share.
+    let numbers = |set: &HashSet<String>| set.iter().filter(|w| has_digit(w)).count();
+    if numbers(a) > 0 && numbers(b) > 0 && !a.iter().any(|w| has_digit(w) && b.contains(w)) {
         return false;
     }
     let inter = a.intersection(b).count() as f64;
@@ -392,6 +422,74 @@ mod tests {
         assert_eq!(ranked[0].sources, ["claude session", "markdown"]);
         assert!(ranked[2].text.contains("pottery"));
         assert_eq!(ranked[0].id, 1);
+    }
+
+    #[test]
+    fn keeps_ideas_apart_that_share_only_filler_words() {
+        let items = vec![
+            item("Write tests for the parser", "markdown", 1.0, 1),
+            item("Write tests for the exporter", "markdown", 1.0, 1),
+        ];
+        let ranked = rank(items, 10, &[]);
+        let texts: Vec<&str> = ranked.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts.len(), 2, "expected two ideas, got {texts:?}");
+        assert!(ranked.iter().all(|c| c.mentions == 1), "{texts:?}");
+
+        let done = ["Write tests for the parser".to_string()];
+        let ranked = rank(
+            vec![item("Write tests for the exporter", "markdown", 1.0, 1)],
+            10,
+            &done,
+        );
+        assert_eq!(ranked.len(), 1, "the exporter task is not done");
+
+        // Under a heading, the notes source puts `(under "Ideas") ` before both tasks. Those
+        // words are the same for every task there and must not merge them.
+        let body =
+            "# Ideas\n- [ ] Write tests for the parser\n- [ ] Write tests for the exporter\n";
+        let items =
+            crate::sources::lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.text.starts_with("(under \"Ideas\") "))
+        );
+        let ranked = rank(items, 10, &[]);
+        let texts: Vec<&str> = ranked.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts.len(), 2, "expected two ideas, got {texts:?}");
+        assert!(ranked.iter().all(|c| c.mentions == 1), "{texts:?}");
+    }
+
+    #[test]
+    fn keeps_ideas_apart_that_name_different_versions() {
+        for (a, b) in [
+            (
+                "Upgrade the API server to Node 20",
+                "Upgrade the API server to Node 22",
+            ),
+            (
+                "Move the billing API clients to v2",
+                "Move the billing API clients to v3",
+            ),
+        ] {
+            let ranked = rank(
+                vec![item(a, "markdown", 1.0, 1), item(b, "markdown", 1.0, 1)],
+                10,
+                &[],
+            );
+            assert_eq!(ranked.len(), 2, "{a} / {b} were merged");
+        }
+        // The same version in both is still the same idea.
+        let ranked = rank(
+            vec![
+                item("Upgrade the API server to Node 22", "markdown", 1.0, 1),
+                item("upgrade API server to node 22", "claude session", 1.0, 2),
+            ],
+            10,
+            &[],
+        );
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].mentions, 2);
     }
 
     #[test]
