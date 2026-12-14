@@ -219,10 +219,22 @@ repos = ["~/code"]              # where your repositories are
 enabled = false                 # skip an agent
 daily_requests = 1000           # or give Gemini your account's daily request limit, so `status` can show what is left
 
+[agents.codex]
+reserve_percent = 20            # keep 20% for the morning (agents with usage; 0 = off)
+
 [agents.mine]                   # any other agent
 command = ["my-agent", "--yes", "{prompt}"]
 limit_patterns = ["out of credits"]
+sessions = ["~/.my-agent/sessions"]  # replaces the built-in folders (.jsonl, .json, .zst)
 ```
+
+sleepytoken keeps these files in `~/.sleepytoken`:
+
+- `config.toml`: the file above.
+- `queue.md`: the tasks you pin with `sleepytoken pin`. The next night takes them and empties the file.
+- `history.json`: the last 100 finished ideas, so they are not picked again.
+
+Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for example to keep a second setup apart.
 
 ## Safety
 
