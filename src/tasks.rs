@@ -75,18 +75,16 @@ impl Task {
 }
 
 pub fn parse_picks(output: &str) -> Vec<Pick> {
-    let starts: Vec<usize> = output.match_indices('[').map(|(i, _)| i).collect();
-    let ends: Vec<usize> = output.match_indices(']').map(|(i, _)| i).collect();
-    for &end in ends.iter().rev() {
-        for &start in starts.iter().rev() {
-            if start >= end {
-                continue;
-            }
-            if let Ok(picks) = serde_json::from_str::<Vec<Pick>>(&output[start..=end])
-                && !picks.is_empty()
-            {
-                return picks;
-            }
+    // The last list in the reply is the answer. Each `[` is read once, as far as a JSON value
+    // goes from it, instead of trying every `[` against every `]`: that took seconds on a
+    // reply with a few thousand brackets after the list, like an agent's log of its tools.
+    for (start, _) in output.rmatch_indices('[') {
+        let mut values =
+            serde_json::Deserializer::from_str(&output[start..]).into_iter::<Vec<Pick>>();
+        if let Some(Ok(picks)) = values.next()
+            && !picks.is_empty()
+        {
+            return picks;
         }
     }
     Vec::new()
@@ -716,6 +714,23 @@ mod tests {
         // Discarding the task folder allows the idea to be picked again.
         std::fs::remove_dir_all(&done_task.dir).unwrap();
         assert!(load_history_from(&history).is_empty());
+    }
+
+    #[test]
+    fn parse_picks_reads_a_long_reply_quickly() {
+        // The list, then a long log full of brackets, as an agent that prints its tools writes.
+        let noise = "let a = v[i]; ".repeat(20_000);
+        let out =
+            format!("[{{\"title\":\"Real task\",\"kind\":\"build\",\"candidates\":[1]}}]\n{noise}");
+        let started = std::time::Instant::now();
+        let picks = parse_picks(&out);
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].title, "Real task");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
