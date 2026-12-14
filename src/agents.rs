@@ -244,11 +244,13 @@ pub fn is_builtin(name: &str) -> bool {
 }
 
 /// Claude Code keeps its files in `$CLAUDE_CONFIG_DIR` and Codex in `$CODEX_HOME` when those
-/// are set, instead of `~/.claude` and `~/.codex`: a session folder follows them.
+/// are set, instead of `~/.claude` and `~/.codex`, and goose and OpenCode keep theirs in
+/// `$XDG_DATA_HOME` instead of `~/.local/share`: a session folder follows them.
 fn moved_home(dir: &str, env: impl Fn(&str) -> Option<String>) -> String {
     for (home, key) in [
         ("~/.claude", "CLAUDE_CONFIG_DIR"),
         ("~/.codex", "CODEX_HOME"),
+        ("~/.local/share", "XDG_DATA_HOME"),
     ] {
         if let Some(rest) = dir.strip_prefix(home)
             && (rest.is_empty() || rest.starts_with('/'))
@@ -509,6 +511,7 @@ command = ["/bin/echo"]
         let env = |key: &str| match key {
             "CLAUDE_CONFIG_DIR" => Some("/work/claude-config/".to_string()),
             "CODEX_HOME" => Some("/work/codex".to_string()),
+            "XDG_DATA_HOME" => Some("/data".to_string()),
             _ => None,
         };
         assert_eq!(
@@ -516,9 +519,14 @@ command = ["/bin/echo"]
             "/work/claude-config/projects"
         );
         assert_eq!(moved_home("~/.codex/sessions", env), "/work/codex/sessions");
+        assert_eq!(
+            moved_home("~/.local/share/goose/sessions", env),
+            "/data/goose/sessions"
+        );
         // Other agents, and a name that only starts the same, stay where they were.
         assert_eq!(moved_home("~/.gemini/tmp", env), "~/.gemini/tmp");
         assert_eq!(moved_home("~/.codexes/x", env), "~/.codexes/x");
+        assert_eq!(moved_home("~/.local/sharex/x", env), "~/.local/sharex/x");
         // Unset or empty, the usual folders.
         assert_eq!(
             moved_home("~/.claude/projects", |_| None),
@@ -527,6 +535,14 @@ command = ["/bin/echo"]
         assert_eq!(
             moved_home("~/.codex/sessions", |_| Some(" ".into())),
             "~/.codex/sessions"
+        );
+        assert_eq!(
+            moved_home("~/.local/share/goose/sessions", |_| None),
+            "~/.local/share/goose/sessions"
+        );
+        assert_eq!(
+            moved_home("~/.local/share/goose/sessions", |_| Some("".into())),
+            "~/.local/share/goose/sessions"
         );
     }
 }
