@@ -246,9 +246,9 @@ pub fn write(
         }
         if !t.agents.is_empty() {
             s.push_str(&format!(
-                "- Worked on by: {} ({} runs)\n",
+                "- Worked on by: {} ({})\n",
                 t.agents.join(", "),
-                t.runs
+                count(t.runs as usize, "run", "runs")
             ));
         }
         let summary =
@@ -527,7 +527,7 @@ mod tests {
             dir: task_dir,
             branch: None,
             status: Status::Done,
-            agents: vec![],
+            agents: vec!["codex".into()],
             last_agent: None,
             runs: 1,
             failures: 0,
@@ -548,6 +548,10 @@ mod tests {
             "{report}"
         );
         assert!(report.contains("backed this answer"), "{report}");
+        assert!(
+            report.contains("- Worked on by: codex (1 run)\n"),
+            "{report}"
+        );
     }
 
     #[test]
