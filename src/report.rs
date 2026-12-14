@@ -38,15 +38,45 @@ fn strip_marks(line: &str) -> String {
         .to_string()
 }
 
+/// Where the bracket that ends `text` opens, matching nested brackets: `(` in `a? (b (c))`.
+fn closing_bracket_start(text: &str) -> Option<usize> {
+    if !text.ends_with(')') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (i, c) in text.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn question_text(line: &str) -> Option<String> {
-    let t = strip_marks(line);
+    let mut t = strip_marks(line);
+    // `1. Which stack? (decides the rest)`: a note in brackets after the question mark. The
+    // note is the whole bracket that closes the line, nested brackets included.
+    if !t.ends_with('?')
+        && let Some(open) = closing_bracket_start(&t)
+        && t[..open].trim_end().ends_with('?')
+    {
+        t = strip_marks(t[..open].trim_end());
+    }
     if !t.ends_with('?') {
         return None;
     }
     let rest = t.strip_prefix(['Q', 'q']).unwrap_or(&t);
     let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
     let t = if digits.len() < rest.len() {
-        digits.trim_start_matches(['.', ')', ':', ' '])
+        // `1.`, `1)`, `Q1:`, `1/`, and dashes: `### Q1 — Who is it for?`, `5 - Who pays?`.
+        digits.trim_start_matches(['.', ')', ':', '/', '-', '\u{2013}', '\u{2014}', ' '])
     } else {
         t.as_str()
     };
@@ -113,10 +143,12 @@ pub(crate) fn guesses(grill: &str) -> Vec<(Option<String>, String)> {
         if fence.is_some() {
             continue;
         }
-        if let Some(q) = question_text(line) {
-            question = Some(q);
-        } else if let Some(note) = guess_note(line) {
+        // A `Source:` line can end in a question of its own (`Source: guess, which stack?`):
+        // it is still the source of the answer above, not the next question.
+        if let Some(note) = guess_note(line) {
             found.push((question.clone(), note));
+        } else if let Some(q) = question_text(line) {
+            question = Some(q);
         }
     }
     found
@@ -439,6 +471,39 @@ mod tests {
             guesses(grill),
             vec![(Some("Which name?".to_string()), "ask".to_string())]
         );
+    }
+
+    #[test]
+    fn question_numbers_with_dashes_and_notes_after_the_mark() {
+        for (line, want) in [
+            ("### Q1 \u{2014} Who is it for?", "Who is it for?"),
+            ("**Q2 \u{2013} Which language?**", "Which language?"),
+            ("#### 5 - Who pays?", "Who pays?"),
+            ("4/ Who pays?", "Who pays?"),
+            ("1. Which stack? (scope)", "Which stack?"),
+            ("**1. Which stack?** (decides the rest)", "Which stack?"),
+        ] {
+            assert_eq!(question_text(line).as_deref(), Some(want), "{line}");
+        }
+        // The guess belongs to the question it follows, not the one before it.
+        let grill = "1. Who is it for?\nYou.\nSource: notes.md\n\n**2. Which stack?** (decides the rest)\nRust.\nSource: guess, ask\n";
+        assert_eq!(guesses(grill)[0].0.as_deref(), Some("Which stack?"));
+        // An answer is still not a question.
+        assert_eq!(
+            question_text("Rust, like your other tools (see notes)."),
+            None
+        );
+        // The note is the whole closing bracket; a `?` inside it does not start it.
+        assert_eq!(
+            question_text("1. Which stack? (Rust or Go? (choose one))").as_deref(),
+            Some("Which stack?")
+        );
+        assert_eq!(question_text("Probably Rust (or Go? (unsure))"), None);
+        // A source line that ends in a question is still the guess of the question above.
+        let grill = "1. Which stack?\nRust.\nSource: guess, which stack? (ask the user)\n";
+        let found = guesses(grill);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0.as_deref(), Some("Which stack?"));
     }
 
     #[test]
