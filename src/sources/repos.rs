@@ -109,7 +109,8 @@ fn mine(repo: &Path, days: u32) -> bool {
             "-1",
             "--format=%h",
             &format!("--since={days}.days"),
-            &format!("--author={email}"),
+            "--fixed-strings",
+            &format!("--author=<{email}>"),
         ]),
         Duration::from_secs(10),
     )
@@ -280,6 +281,41 @@ mod tests {
 
         assert!(active(&repo, 1));
         assert!(active(&worktree, 1));
+    }
+
+    #[test]
+    fn mine_requires_an_exact_author_email() {
+        let tmp = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(tmp.path())
+                .args(["-c", "user.name=Test"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        git(&["init"]);
+        git(&["config", "--local", "user.email", "ann@example.test"]);
+        for author in ["Test <joann@example.test>", "Test <ann@exampleXtest>"] {
+            git(&[
+                "commit",
+                "--allow-empty",
+                "--author",
+                author,
+                "-m",
+                "other author",
+            ]);
+            assert!(!mine(tmp.path(), 1), "matched {author}");
+        }
+
+        git(&["commit", "--allow-empty", "-m", "my commit"]);
+        assert!(mine(tmp.path(), 1));
     }
 
     #[test]
