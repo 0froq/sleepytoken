@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A custom agent given by path, like `command = ["~/bin/my-agent"]` or `./bin/my-agent`, shows as `not installed` on macOS and Linux when the file has no execute bit, as an agent found on `PATH` does. Before, `status` showed it as installed, and each run then failed with `Permission denied` (#217, #243 by @qinghuanandejiangshi).
 - `sleepytoken config` marks a `limit_patterns` entry that is not a valid regex, like `(not a valid regex: no juice left (plan: free)`, in amber after the pattern count. Before, it counted the pattern as if it were used, while the night dropped it without a word (#213, #242 by @qinghuanandejiangshi).
 - `sleepytoken init` names a notes folder once when two spellings lead to it, like `~/notes` and `~/Notes` on macOS, or a link: `# Found notes in ~/notes:`. Before, it listed `~/notes, ~/Notes`, in its output and in the comment of the starter config (#216, #241 by @qinghuanandejiangshi).
 - `run --for` takes long unit names, like `--for 2hours`, `--for 90mins` or `--for 1hour30mins`, as limit messages do: `sec`, `second`, `min`, `minute`, `hr`, `hour` and `day`, with or without an `s`. Before, only `s`, `m`, `min`, `h` and `d` were known, so `--for 2hours` was refused while `--for 90min` worked (#221, #240 by @openagents-bot).

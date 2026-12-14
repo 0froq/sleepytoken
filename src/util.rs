@@ -37,7 +37,7 @@ pub fn state_dir() -> PathBuf {
 pub fn which(bin: &str) -> Option<PathBuf> {
     let candidate = Path::new(bin);
     if candidate.components().count() > 1 {
-        return candidate.is_file().then(|| candidate.to_path_buf());
+        return (candidate.is_file() && is_executable(candidate)).then(|| candidate.to_path_buf());
     }
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).find_map(|dir| find_in(&dir, bin, cfg!(windows)))
@@ -70,7 +70,7 @@ fn find_in(dir: &Path, bin: &str, windows: bool) -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .map(|m| m.permissions().mode() & 0o111 != 0)
@@ -78,7 +78,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_executable(_path: &Path) -> bool {
+pub fn is_executable(_path: &Path) -> bool {
     true
 }
 
@@ -395,6 +395,11 @@ mod tests {
         }
         assert_eq!(find_in(&old, "codex", false), None);
         assert_eq!(find_in(&new, "codex", false), Some(new.join("codex")));
+        assert_eq!(which(&old.join("codex").to_string_lossy()), None);
+        assert_eq!(
+            which(&new.join("codex").to_string_lossy()),
+            Some(new.join("codex"))
+        );
     }
 
     #[test]
