@@ -522,6 +522,18 @@ fn ideas_in_lines(
                 || rest.starts_with("[-]")
                 || logseq_marker(rest, &["DONE", "CANCELED", "CANCELLED"]).is_some()
         });
+        // A list item struck through whole, `- ~~idea~~` or `- [ ] ~~task~~`, was crossed out:
+        // dropped, like a checked box.
+        let struck = item.is_some_and(|rest| {
+            let text = rest.strip_prefix("[ ]").unwrap_or(rest).trim();
+            text.len() > 4
+                && text.starts_with("~~")
+                && text.ends_with("~~")
+                && !text[2..text.len() - 2].contains("~~")
+        });
+        if struck {
+            continue;
+        }
         let list_item = item.is_some() && !checked;
         let weight = match unchecked.as_deref() {
             Some(rest) if rest.len() >= 8 => 3.0,
@@ -663,6 +675,19 @@ mod tests {
                 "(under \"Ideas\") kite designer half done",
                 "(under \"Ideas\") boat tracker moved to next month",
                 "(under \"Ideas\") [[Garden]] planner for the spring beds",
+            ]
+        );
+
+        // A list item struck through whole was crossed out, like a checked box. One with only
+        // some words struck is still open.
+        let body = "## Ideas\n- ~~a weather map for my running routes~~\n- [ ] ~~Build a tiny menu bar token meter~~\n* [ ] Write the ~~old~~ new release notes for the beta\n- [ ] ~~a~~ kite designer ~~b~~ for the beach\n";
+        let items = lines_with_ideas(body, "markdown", "ideas.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Ideas\") Write the ~~old~~ new release notes for the beta",
+                "(under \"Ideas\") ~~a~~ kite designer ~~b~~ for the beach",
             ]
         );
 
