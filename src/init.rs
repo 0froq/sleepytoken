@@ -166,6 +166,22 @@ fn prompt_line(label: &str, default: &str) -> Result<String> {
     }
 }
 
+/// The reserve answer, a percent. The question says `%`, so `20%` reads like `20`.
+fn reserve_answer(raw: &str) -> Result<f64> {
+    let number = raw
+        .trim()
+        .strip_suffix('%')
+        .unwrap_or(raw.trim())
+        .trim_end();
+    let reserve: f64 = number
+        .parse()
+        .with_context(|| format!("reserve {raw:?} is not a number"))?;
+    if !(0.0..=100.0).contains(&reserve) {
+        bail!("reserve must be between 0 and 100");
+    }
+    Ok(reserve)
+}
+
 fn notify_answer(raw: &str) -> Result<Option<String>> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -181,12 +197,7 @@ fn collect_answers() -> Result<InitAnswers> {
     let wake = prompt_line("Wake time (HH:MM)", "08:00")?;
     validate_wake(&wake)?;
     let reserve_raw = prompt_line("Morning budget reserve % (0 to disable)", "20")?;
-    let reserve: f64 = reserve_raw
-        .parse()
-        .with_context(|| format!("reserve {reserve_raw:?} is not a number"))?;
-    if !(0.0..=100.0).contains(&reserve) {
-        bail!("reserve must be between 0 and 100");
-    }
+    let reserve = reserve_answer(&reserve_raw)?;
     let notify_raw = prompt_line(
         "Optional notify_url (https://ntfy.sh/your-topic or a webhook)",
         "",
@@ -785,6 +796,23 @@ limit_patterns = ["out of tokens", "no juice left (plan: free"]
         assert!(
             !fake_line.contains("(not a valid regex: out of tokens)"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn reserve_answer_takes_a_percent_sign() {
+        // The question says `%`, so `20%` is an answer like `20`.
+        assert_eq!(reserve_answer("20").unwrap(), 20.0);
+        assert_eq!(reserve_answer("20%").unwrap(), 20.0);
+        assert_eq!(reserve_answer(" 12.5 % ").unwrap(), 12.5);
+        assert_eq!(reserve_answer("0%").unwrap(), 0.0);
+        assert_eq!(
+            reserve_answer("150%").unwrap_err().to_string(),
+            "reserve must be between 0 and 100"
+        );
+        assert_eq!(
+            reserve_answer("lots").unwrap_err().to_string(),
+            "reserve \"lots\" is not a number"
         );
     }
 
