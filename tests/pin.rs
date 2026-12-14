@@ -78,6 +78,71 @@ Kind: build
     );
 }
 
+#[test]
+fn pin_continue_resolves_relative_task_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().canonicalize().unwrap();
+    let home = cwd.join("state");
+    let task = cwd.join("my task");
+    let task_md = "# My task\n\nKind: build\n";
+    std::fs::create_dir_all(&task).unwrap();
+    std::fs::write(task.join("TASK.md"), task_md).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", &home)
+        .env("NO_COLOR", "1")
+        .current_dir(&cwd)
+        .args(["pin", "continue my task"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let queue = std::fs::read_to_string(home.join("queue.md")).unwrap();
+    let queued_task = std::path::Path::new(queue.trim().strip_prefix("- continue ").unwrap());
+    assert!(queued_task.is_absolute(), "queued task: {queue}");
+    assert_eq!(queued_task, task);
+    assert_eq!(
+        std::fs::read_to_string(queued_task.join("TASK.md")).unwrap(),
+        task_md
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pin_continue_rejects_newline_in_cwd_without_changing_queue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("split\nname");
+    let home = tmp.path().join("state");
+    let task = cwd.join("task");
+    std::fs::create_dir_all(&task).unwrap();
+    std::fs::write(task.join("TASK.md"), "# My task\n\nKind: build\n").unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let before = "- keep me\n- and me\n";
+    std::fs::write(home.join("queue.md"), before).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", &home)
+        .env("NO_COLOR", "1")
+        .current_dir(&cwd)
+        .args(["pin", "continue task"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read(home.join("queue.md")).unwrap(),
+        before.as_bytes()
+    );
+}
+
 fn status_stdout(home: &std::path::Path) -> String {
     let out = run(home, &["status"]);
     assert!(out.status.success());
