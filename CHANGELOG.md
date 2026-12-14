@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude Code and Codex sessions are found where those tools keep them when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set. Only `~/.claude/projects` and `~/.codex/sessions` were read, so with either variable set the agent's sessions gave no ideas and its usage report (Claude's limit resets, Codex's rate limits) was missing (#271 by @cykaan).
 - Qwen Code sessions are read as idea sources from `~/.qwen/projects/<project>/chats/*.jsonl`, where current Qwen Code keeps them. Only the older `~/.qwen/tmp/<hash>/chats/*.json` was read, so no recent Qwen session was mined (#270 by @cykaan).
 - Gemini CLI sessions are read as idea sources again. Current Gemini CLI writes each chat as `chats/session-….jsonl`, and only `.json` files were read, so no recent Gemini session was mined. A subagent's chat, kept in a folder under `chats/` named after its parent session, is skipped: its user turns are prompts the main agent wrote (#269 by @cykaan).
 - `sleepytoken pin "continue <folder>"` on a fix keeps its repository and branch. The task lost both, so the morning report left out the `Branch:` line and offered `delete <folder>` as the way to discard it, which leaves the git worktree and its branch behind (#268 by @cykaan).

@@ -233,6 +233,23 @@ pub fn is_builtin(name: &str) -> bool {
     BUILTINS.iter().any(|b| b.name == name)
 }
 
+/// Claude Code keeps its files in `$CLAUDE_CONFIG_DIR` and Codex in `$CODEX_HOME` when those
+/// are set, instead of `~/.claude` and `~/.codex`: a session folder follows them.
+fn moved_home(dir: &str, env: impl Fn(&str) -> Option<String>) -> String {
+    for (home, key) in [
+        ("~/.claude", "CLAUDE_CONFIG_DIR"),
+        ("~/.codex", "CODEX_HOME"),
+    ] {
+        if let Some(rest) = dir.strip_prefix(home)
+            && (rest.is_empty() || rest.starts_with('/'))
+            && let Some(moved) = env(key).filter(|v| !v.trim().is_empty())
+        {
+            return format!("{}{rest}", moved.trim_end_matches(['/', '\\']));
+        }
+    }
+    dir.to_string()
+}
+
 pub fn all(cfg: &Config) -> Vec<Agent> {
     let mut out: Vec<Agent> = BUILTINS
         .iter()
@@ -244,7 +261,7 @@ pub fn all(cfg: &Config) -> Vec<Agent> {
                 .sessions
                 .iter()
                 .map(|(dir, exts, contains)| SessionDir {
-                    dir: dir.to_string(),
+                    dir: moved_home(dir, |key| std::env::var(key).ok()),
                     exts: exts.iter().map(|s| s.to_string()).collect(),
                     contains: contains.map(str::to_string),
                 })
@@ -457,5 +474,31 @@ command = ["/bin/echo"]
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn session_folders_follow_claude_config_dir_and_codex_home() {
+        let env = |key: &str| match key {
+            "CLAUDE_CONFIG_DIR" => Some("/work/claude-config/".to_string()),
+            "CODEX_HOME" => Some("/work/codex".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            moved_home("~/.claude/projects", env),
+            "/work/claude-config/projects"
+        );
+        assert_eq!(moved_home("~/.codex/sessions", env), "/work/codex/sessions");
+        // Other agents, and a name that only starts the same, stay where they were.
+        assert_eq!(moved_home("~/.gemini/tmp", env), "~/.gemini/tmp");
+        assert_eq!(moved_home("~/.codexes/x", env), "~/.codexes/x");
+        // Unset or empty, the usual folders.
+        assert_eq!(
+            moved_home("~/.claude/projects", |_| None),
+            "~/.claude/projects"
+        );
+        assert_eq!(
+            moved_home("~/.codex/sessions", |_| Some(" ".into())),
+            "~/.codex/sessions"
+        );
     }
 }
