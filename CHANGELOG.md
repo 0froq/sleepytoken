@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A reset time that names its zone, like Claude Code's `resets 3pm (America/New_York)` or `resets Dec 15, 9am (Europe/Istanbul)`, sets the wake-up to that time in that zone. Before, the time was read in this machine's zone, so a machine in another zone than the one Claude Code writes in woke hours early or late; and a date followed by a comma, as in `Dec 15, 9am`, was not read at all. A time without a zone, or with a name that is not an IANA zone, is still read as local time (#67, #276 by @emreocell).
 - A path with more than one `/` after `~`, like `out = "~//nights"`, stays in the home folder. Before, the extra `/` made it `/nights`, at the root of the disk (#286 by @tridev-tej).
 - Codex usage is read from the last `rate_limits` in its session file that holds a reading. Before, a later `token_count` event with `rate_limits: null` hid the reading before it, so `status` and `status --json` showed no usage for Codex (#285 by @tridev-tej).
 - An idea that comes up in several agent sessions carries how the newest of those sessions ended, the reply the picking agent reads to tell whether the work is done. Before, it kept the ending of the mention read first, so an older `not done` reply could stand for a task a newer session had finished (#284 by @tridev-tej).

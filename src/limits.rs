@@ -143,7 +143,7 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let clock = re(
         &CLOCK,
-        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?",
+        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?:\s*\(([^()\s]+)\)|\s+([a-z]+/[a-z0-9_+\-/]+)\b)?",
     )?;
     let c = clock.captures_iter(text).last()?;
     let mut hour: u32 = c[4].parse().ok()?;
@@ -156,6 +156,27 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         None => {}
     }
     let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+    // Claude Code names the zone it wrote the time in, like
+    // `resets 3pm (America/New_York)`; that zone may not be this machine's.
+    // A time without a zone, or with one that is not known, is local.
+    let zone = c
+        .get(7)
+        .or(c.get(8))
+        .and_then(|z| z.as_str().parse::<chrono_tz::Tz>().ok());
+    match zone {
+        Some(tz) => clock_reset(&tz, &c, time, now),
+        None => clock_reset(&Local, &c, time, now),
+    }
+}
+
+/// The reset time a `CLOCK` match names, read as a time in `tz`.
+fn clock_reset<Tz: TimeZone>(
+    tz: &Tz,
+    c: &regex::Captures,
+    time: NaiveTime,
+    now: DateTime<Local>,
+) -> Option<DateTime<Local>> {
+    let now = now.with_timezone(tz);
     if let (Some(mon), Some(day)) = (c.get(1), c.get(2)) {
         let month = month_number(mon.as_str())?;
         let day: u32 = day.as_str().parse().ok()?;
@@ -172,16 +193,20 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
                 }
             }
         };
-        return Local.from_local_datetime(&date.and_time(time)).earliest();
+        return tz
+            .from_local_datetime(&date.and_time(time))
+            .earliest()
+            .map(|t| t.with_timezone(&Local));
     }
-    let today = Local
+    let today = tz
         .from_local_datetime(&now.date_naive().and_time(time))
         .earliest()?;
-    Some(if today <= now {
+    let reset = if today <= now {
         today + Duration::days(1)
     } else {
         today
-    })
+    };
+    Some(reset.with_timezone(&Local))
 }
 
 fn month_number(name: &str) -> Option<u32> {
@@ -420,11 +445,7 @@ mod tests {
 
     #[test]
     fn clock_reset_rolls_to_tomorrow() {
-        let t = parse_reset(
-            "You've hit your limit · resets 3am (Europe/Istanbul)",
-            at(1, 0),
-        )
-        .unwrap();
+        let t = parse_reset("You've hit your limit · resets 3am", at(1, 0)).unwrap();
         assert_eq!(t, at(3, 0));
         let t = parse_reset("5-hour limit reached ∙ resets 12:30am", at(23, 0)).unwrap();
         assert_eq!(t, at(0, 30) + Duration::days(1));
@@ -526,7 +547,69 @@ mod tests {
             Local.with_ymd_and_hms(2026, 11, 21, 18, 2, 0).unwrap(),
         )
         .unwrap();
-        assert_eq!(t, Local.with_ymd_and_hms(2026, 11, 25, 9, 0, 0).unwrap());
+        assert_eq!(t, zoned(chrono_tz::Europe::Istanbul, 2026, 11, 25, 9, 0));
+    }
+
+    fn zoned(tz: chrono_tz::Tz, y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
+        tz.with_ymd_and_hms(y, mo, d, h, mi, 0)
+            .unwrap()
+            .with_timezone(&Local)
+    }
+
+    #[test]
+    fn clock_reset_is_read_in_the_zone_it_names() {
+        use chrono_tz::{America::New_York, Asia::Tokyo, Europe::Istanbul};
+        // 13:00 UTC on Dec 8: 08:00 in New York, 16:00 in Istanbul,
+        // 22:00 in Tokyo, whatever zone the machine is in.
+        let now = zoned(chrono_tz::UTC, 2026, 12, 8, 13, 0);
+        for (text, want) in [
+            (
+                "You've hit your limit · resets 3pm (America/New_York)",
+                zoned(New_York, 2026, 12, 8, 15, 0),
+            ),
+            // 3am has passed in Istanbul, so it is tomorrow's.
+            (
+                "You've hit your limit · resets 3am (Europe/Istanbul)",
+                zoned(Istanbul, 2026, 12, 9, 3, 0),
+            ),
+            (
+                "Claude usage limit reached. Your limit will reset at 11pm (Asia/Tokyo).",
+                zoned(Tokyo, 2026, 12, 8, 23, 0),
+            ),
+            (
+                "5-hour limit reached ∙ resets 12:30am America/New_York",
+                zoned(New_York, 2026, 12, 9, 0, 30),
+            ),
+            (
+                "Weekly limit reached ∙ resets Dec 15, 9am (Europe/Istanbul)",
+                zoned(Istanbul, 2026, 12, 15, 9, 0),
+            ),
+            (
+                "resets Dec 15 at 9am (Europe/Istanbul)",
+                zoned(Istanbul, 2026, 12, 15, 9, 0),
+            ),
+            (
+                "resets 3pm (UTC)",
+                zoned(chrono_tz::UTC, 2026, 12, 8, 15, 0),
+            ),
+        ] {
+            assert_eq!(parse_reset(text, now), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn clock_reset_without_a_known_zone_is_local() {
+        let now = at(13, 0);
+        assert_eq!(parse_reset("resets 3pm", now), Some(at(15, 0)));
+        assert_eq!(
+            parse_reset("resets 3pm (Mars/Olympus)", now),
+            Some(at(15, 0))
+        );
+        assert_eq!(parse_reset("resets 3pm (local time)", now), Some(at(15, 0)));
+        assert_eq!(
+            parse_reset("resets Dec 15, 9am", now),
+            Some(Local.with_ymd_and_hms(2026, 12, 15, 9, 0, 0).unwrap())
+        );
     }
 
     #[test]
