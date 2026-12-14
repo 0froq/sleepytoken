@@ -20,7 +20,7 @@ fn status_word(t: &Task) -> &'static str {
 }
 
 /// `1 run`, `3 runs`: the count with its noun, plural unless the count is one.
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 

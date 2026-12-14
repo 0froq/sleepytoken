@@ -278,10 +278,11 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         "",
         "",
         &format!(
-            "read {} sources ({}) · {snippets} snippets → {} ideas",
-            source_names.len(),
+            "read {} ({}) · {} → {}",
+            report::count(source_names.len(), "source", "sources"),
             source_names.join(", "),
-            candidates.len()
+            report::count(snippets, "snippet", "snippets"),
+            report::count(candidates.len(), "idea", "ideas")
         ),
     );
 
@@ -396,8 +397,9 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
                     kind: Some(if c.repo.is_some() { "fix" } else { "build" }.into()),
                     repo: c.repo.as_ref().map(|r| r.display().to_string()),
                     why: Some(format!(
-                        "Came up {} time(s), last on {}.",
-                        c.mentions, c.last_seen
+                        "Came up {}, last on {}.",
+                        report::count(c.mentions, "time", "times"),
+                        c.last_seen
                     )),
                     brief: Some(c.text.clone()),
                     candidates: vec![serde_json::Value::from(c.id)],

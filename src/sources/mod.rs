@@ -6,6 +6,7 @@ use chrono::{DateTime, Local};
 use crate::agents::Agent;
 use crate::config::Config;
 use crate::ideas;
+use crate::report::count;
 
 pub mod notes;
 pub mod org;
@@ -52,7 +53,7 @@ pub fn collect(cfg: &Config, agents: &[Agent]) -> (Vec<Item>, Vec<SourceReport>)
             add(
                 &format!("{} sessions", agent.name),
                 found,
-                format!("{files} files"),
+                count(files, "file", "files"),
             );
         }
     }
@@ -61,36 +62,40 @@ pub fn collect(cfg: &Config, agents: &[Agent]) -> (Vec<Item>, Vec<SourceReport>)
     if cfg.source_on("markdown") {
         let (found, files) = notes::markdown(cfg, &repo_list);
         if files > 0 {
-            add("markdown notes", found, format!("{files} files"));
+            add("markdown notes", found, count(files, "file", "files"));
         }
     }
     if cfg.source_on("org") {
         let (found, files) = org::org(cfg);
         if files > 0 {
-            add("org notes", found, format!("{files} files"));
+            add("org notes", found, count(files, "file", "files"));
         }
     }
     if cfg.source_on("bear")
         && let Some((found, n)) = notes::bear()
     {
-        add("Bear", found, format!("{n} notes"));
+        add("Bear", found, count(n, "note", "notes"));
     }
     if cfg.source_on("apple-notes")
         && let Some((found, n)) = notes::apple_notes()
     {
-        add("Apple Notes", found, format!("{n} notes"));
+        add("Apple Notes", found, count(n, "note", "notes"));
     }
     if cfg.source_on("apple-reminders")
         && let Some((found, n)) = notes::apple_reminders()
     {
-        add("Apple Reminders", found, format!("{n} reminders"));
+        add("Apple Reminders", found, count(n, "reminder", "reminders"));
     }
     if cfg.source_on("repos") && !repo_list.is_empty() {
         let found = repos::todos(&repo_list, cfg.days());
-        add("TODO comments", found, format!("{} repos", repo_list.len()));
+        add(
+            "TODO comments",
+            found,
+            count(repo_list.len(), "repo", "repos"),
+        );
         let (found, n) = repos::aider(&repo_list, cfg.days());
         if n > 0 {
-            add("aider history", found, format!("{n} repos"));
+            add("aider history", found, count(n, "repo", "repos"));
         }
     }
     if cfg.source_on("github")

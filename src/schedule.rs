@@ -112,10 +112,11 @@ impl Schedule {
             (span.num_milliseconds() + 30_000) / 60_000,
         ));
         let mut s = format!(
-            "{} → {} ({span}) · {}m/run · max {max_tasks} tasks",
+            "{} → {} ({span}) · {}m/run · max {}",
             anchor.format("%H:%M"),
             self.wake.format("%H:%M"),
             self.run_minutes,
+            crate::report::count(max_tasks, "task", "tasks"),
         );
         if let Some(r) = reserve_override.filter(|r| *r > 0.0) {
             s.push_str(&format!(" · reserve {r:.0}%"));
@@ -244,6 +245,9 @@ mod tests {
         assert!(line.contains("23:00 → 08:00 (9h 0m)"), "{line}");
         assert!(line.contains("60m/run"), "{line}");
         assert!(line.contains("reserve 20%"), "{line}");
+        assert!(line.contains("max 6 tasks"), "{line}");
+        let line = sched.summary_line(now, 1, None);
+        assert!(line.ends_with("max 1 task"), "{line}");
     }
 
     #[test]

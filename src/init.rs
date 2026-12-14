@@ -319,9 +319,9 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
         util::tilde(&cfg.out_dir())
     ));
     lines.push(format!(
-        "  {} {} tasks (first pick {}) · {}m/run · {}m retry · {}d window · save at {}%",
+        "  {} {} (first pick {}) · {}m/run · {}m retry · {}d window · save at {}%",
         ui::bold("budget"),
-        cfg.max_tasks.unwrap_or(6),
+        crate::report::count(cfg.max_tasks.unwrap_or(6), "task", "tasks"),
         cfg.first_pick.unwrap_or(3),
         cfg.run_minutes.unwrap_or(90),
         cfg.retry_minutes.unwrap_or(45),
