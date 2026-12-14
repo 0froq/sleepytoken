@@ -158,8 +158,19 @@ fn code_fence(line: &str) -> Option<(&str, &str)> {
 fn heading_text(line: &str) -> Option<&str> {
     let marks = line.bytes().take_while(|&b| b == b'#').count();
     let rest = &line[marks..];
-    ((1..=6).contains(&marks) && (rest.is_empty() || rest.starts_with([' ', '\t'])))
-        .then(|| rest.trim())
+    if !(1..=6).contains(&marks) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+        return None;
+    }
+    // Markdown allows an optional closing run of `#` marks, preceded by a space or tab:
+    // `## Ideas ##` is the heading `Ideas`, but the `#` in `## Learn C#` is part of a word.
+    let text = rest.trim_end();
+    let closing = text.bytes().rev().take_while(|&b| b == b'#').count();
+    let before = &text[..text.len() - closing];
+    if closing > 0 && before.ends_with([' ', '\t']) {
+        Some(before.trim())
+    } else {
+        Some(text.trim())
+    }
 }
 
 /// What follows a Markdown list marker (`-`, `*`, `+`, `1.` or `1)`) and its space, or None when
@@ -551,6 +562,9 @@ mod tests {
         assert!(items[0].text.ends_with("tokens left #project/sleepytoken"));
 
         assert_eq!(heading_text("## Ideas"), Some("Ideas"));
+        assert_eq!(heading_text("## Ideas ##"), Some("Ideas"));
+        assert_eq!(heading_text("## Ideas #"), Some("Ideas"));
+        assert_eq!(heading_text("## Learn C#"), Some("Learn C#"));
         assert_eq!(heading_text("#"), Some(""));
         assert_eq!(heading_text("#work"), None);
         assert_eq!(heading_text("####### seven marks"), None);
