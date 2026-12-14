@@ -45,6 +45,28 @@ pub struct AgentOverride {
 }
 
 impl Config {
+    /// Every `[agents.<name>] reserve_percent` must be a percent, like `--reserve`. Above 100
+    /// the agent is always held back for the morning, so it never runs at night.
+    pub fn check_reserves(&self) -> Result<()> {
+        // save_at_percent is a percent too: above 100 every agent that reports its budget
+        // is stopped at once.
+        if let Some(p) = self.save_at_percent
+            && !(0.0..=100.0).contains(&p)
+        {
+            anyhow::bail!("save_at_percent must be between 0 and 100 (got {p})");
+        }
+        for (name, over) in &self.agents {
+            if let Some(r) = over.reserve_percent
+                && !(0.0..=100.0).contains(&r)
+            {
+                anyhow::bail!(
+                    "[agents.{name}] reserve_percent must be between 0 and 100 (got {r})"
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn load(explicit: Option<&Path>) -> Result<Config> {
         let path = match explicit {
             Some(p) => p.to_path_buf(),
@@ -82,6 +104,35 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn agent_reserves_must_be_percents() {
+        for (value, ok) in [
+            ("0", true),
+            ("20", true),
+            ("100", true),
+            ("101", false),
+            ("-1", false),
+            ("nan", false),
+        ] {
+            let cfg: Config =
+                toml::from_str(&format!("[agents.codex]\nreserve_percent = {value}\n")).unwrap();
+            assert_eq!(cfg.check_reserves().is_ok(), ok, "{value}");
+        }
+        for (value, ok) in [("0.5", true), ("100", true), ("150", false), ("-1", false)] {
+            let cfg: Config = toml::from_str(&format!("save_at_percent = {value}\n")).unwrap();
+            assert_eq!(
+                cfg.check_reserves().is_ok(),
+                ok,
+                "save_at_percent = {value}"
+            );
+        }
+        let cfg: Config = toml::from_str("[agents.codex]\nreserve_percent = 101\n").unwrap();
+        assert_eq!(
+            cfg.check_reserves().unwrap_err().to_string(),
+            "[agents.codex] reserve_percent must be between 0 and 100 (got 101)"
+        );
+    }
     use super::*;
 
     #[test]

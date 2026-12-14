@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `reserve_percent` under `[agents.<name>]` must be between 0 and 100, like `--reserve`: `sleepytoken run` and `sleepytoken config` fail with `[agents.codex] reserve_percent must be between 0 and 100 (got 101)`. Before, `config` showed `reserve 101%`, and at night an agent that reports its budget left was always held back for the morning, so it never ran. `save_at_percent` is checked the same way (#214, #226 by @cykaan).
+
 ## 1.1.0 (2026-12-14)
 
 - A custom agent whose command has a folder in it, like `./bin/my-agent`, is found from the folder sleepytoken was started in and run by its full path. Before, `status` showed it as installed, but each run started in the task folder and failed with `No such file or directory` (#232).

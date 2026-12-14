@@ -202,6 +202,7 @@ fn real_main(cli: Cli) -> Result<()> {
             if cfg.retry_minutes == Some(0) {
                 bail!("retry_minutes in config must be at least 1");
             }
+            cfg.check_reserves()?;
             let now = Local::now();
             let until_eff = until.or_else(|| cfg.wake.clone());
             let sched = schedule::Schedule::resolve(

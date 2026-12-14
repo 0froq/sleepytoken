@@ -285,6 +285,7 @@ pub fn format_show(cfg: &Config, explicit: Option<&Path>) -> Result<String> {
     if cfg.retry_minutes == Some(0) {
         bail!("retry_minutes in config must be at least 1");
     }
+    cfg.check_reserves()?;
 
     let path = default_config_path(explicit);
     let state = if path.is_file() {
