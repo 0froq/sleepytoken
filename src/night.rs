@@ -125,9 +125,9 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     if opts.max_tasks == 0 {
         bail!("max_tasks must be at least 1");
     }
+    let every = agents::all(cfg);
     // A mistyped --agents name is reported now, not after --at has waited all evening.
     if let Some(only) = &opts.only_agents {
-        let every = agents::all(cfg);
         // `agents::all` leaves out an agent with `enabled = false`, so a name that
         // the config knows but turned off needs its own message (#231).
         let mut disabled: Vec<String> = Vec::new();
@@ -164,6 +164,26 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     let sched = &opts.schedule;
     if sched.wake <= sched.start_at.unwrap_or(now) {
         bail!("the wake time has already passed");
+    }
+    let mut runnable: Vec<Agent> = every.iter().filter(|a| a.path.is_some()).cloned().collect();
+    if let Some(only) = &opts.only_agents {
+        runnable.retain(|a| only.contains(&a.name));
+    }
+    if runnable.is_empty() {
+        if let Some(only) = &opts.only_agents {
+            bail!(
+                "no agent in --agents is on PATH (looked for {})",
+                only.join(", ")
+            );
+        }
+        bail!(
+            "no coding agent found on PATH (looked for {})",
+            every
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     if let Some(start_at) = sched.start_at
         && start_at > now
@@ -210,27 +230,6 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     };
     log.emit("start", "", "", &message);
 
-    let every = agents::all(cfg);
-    let mut runnable: Vec<Agent> = every.iter().filter(|a| a.path.is_some()).cloned().collect();
-    if let Some(only) = &opts.only_agents {
-        runnable.retain(|a| only.contains(&a.name));
-    }
-    if runnable.is_empty() {
-        if let Some(only) = &opts.only_agents {
-            bail!(
-                "no agent in --agents is on PATH (looked for {})",
-                only.join(", ")
-            );
-        }
-        bail!(
-            "no coding agent found on PATH (looked for {})",
-            every
-                .iter()
-                .map(|a| a.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-    }
     let mut states: Vec<AgentState> = runnable
         .into_iter()
         .map(|mut agent| {

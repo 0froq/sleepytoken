@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run` with no agent installed fails before the night starts, with `no coding agent found on PATH` or `no agent in --agents is on PATH`, and makes no night folder. Before, it left an empty night folder behind, and with `--at` it failed only after waiting for that time (#362, #391 by @athrvd77).
 - `run` with a prompt you had also pinned, like `sleepytoken pin "write a haiku"` and then `sleepytoken run "write a haiku"`, runs it once, as the prompt, and the pin is still taken off the queue. Before, it ran twice and took two task slots (#364, #389 by @athrvd77).
 - `sleepytoken report | head` stops quietly when the reader closes the pipe, like `report --json`, `ideas`, `status` and `replay`. Before, a report longer than the pipe buffer panicked with `failed printing to stdout: Broken pipe` (#358, #388 by @JuanMCanchala).
 - A secret written with quotes is hidden whole: `"password": "hunter2"` in JSON, `'api_key': '...'`, and a quoted value with spaces, like `password = "correct horse battery staple"`. Before, a quote between the key and the `:` stopped the match, and a quoted value was hidden only up to its first space (#341, #387 by @emreocell).

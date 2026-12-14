@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -41,6 +41,55 @@ fn unknown_agents_are_named_before_the_night_starts() {
             "{args:?} waited"
         );
     }
+    assert!(!out.exists(), "no night folder for a rejected run");
+}
+
+#[test]
+fn missing_agents_are_reported_before_the_night_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let out = root.path().join("nights");
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[agents.ghost]\ncommand = [\"ghost-agent-not-installed\", \"{prompt}\"]\n",
+    )
+    .unwrap();
+    let at = (chrono::Local::now() + chrono::Duration::minutes(1))
+        .format("%H:%M")
+        .to_string();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .env("HOME", root.path())
+        .env("PATH", root.path())
+        .args([
+            "run", "--at", &at, "--for", "1h", "--agents", "ghost", "--out",
+        ])
+        .arg(&out)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "run waited for --at instead of reporting the missing agent: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("no agent in --agents is on PATH"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("ghost"), "{stderr}");
     assert!(!out.exists(), "no night folder for a rejected run");
 }
 
