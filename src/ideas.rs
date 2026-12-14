@@ -147,6 +147,29 @@ pub fn base_score(item: &Item) -> f64 {
     item.weight * recency(item.when)
 }
 
+fn merge(c: &mut Candidate, ended_when: &mut Option<DateTime<Local>>, item: Item, base: f64) {
+    c.mentions += 1;
+    c.score += base * 0.6 + 0.75;
+    if !c.sources.contains(&item.source) {
+        c.sources.push(item.source);
+    }
+    if c.locations.len() < 4 && !c.locations.contains(&item.location) {
+        c.locations.push(item.location);
+    }
+    if item.when > c.when {
+        c.when = item.when;
+    }
+    if c.repo.is_none() {
+        c.repo = item.repo;
+    }
+    if let Some(ending) = item.ended_with
+        && ended_when.is_none_or(|when| item.when > when)
+    {
+        c.ended_with = Some(redact(&ending));
+        *ended_when = Some(item.when);
+    }
+}
+
 pub fn rank(items: Vec<Item>, limit: usize, done: &[String]) -> Vec<Candidate> {
     let done_sets: Vec<(String, HashSet<String>)> = done
         .iter()
@@ -159,7 +182,7 @@ pub fn rank(items: Vec<Item>, limit: usize, done: &[String]) -> Vec<Candidate> {
             similar(set, dset) || (raw.len() >= 12 && lower.contains(raw.as_str()))
         })
     };
-    let mut groups: Vec<(HashSet<String>, Candidate)> = Vec::new();
+    let mut groups: Vec<(HashSet<String>, Candidate, Option<DateTime<Local>>)> = Vec::new();
     for item in items {
         let text = redact(&item.text);
         if text.trim().len() < 12 {
@@ -170,23 +193,11 @@ pub fn rank(items: Vec<Item>, limit: usize, done: &[String]) -> Vec<Candidate> {
             continue;
         }
         let base = base_score(&item);
-        if let Some((_, c)) = groups.iter_mut().find(|(w, _)| similar(w, &set)) {
-            c.mentions += 1;
-            c.score += base * 0.6 + 0.75;
-            if !c.sources.contains(&item.source) {
-                c.sources.push(item.source);
-            }
-            if c.locations.len() < 4 && !c.locations.contains(&item.location) {
-                c.locations.push(item.location);
-            }
-            if item.when > c.when {
-                c.when = item.when;
-            }
-            if c.repo.is_none() {
-                c.repo = item.repo;
-            }
+        if let Some((_, c, ended_when)) = groups.iter_mut().find(|(w, _, _)| similar(w, &set)) {
+            merge(c, ended_when, item, base);
             continue;
         }
+        let ended_when = item.ended_with.as_ref().map(|_| item.when);
         groups.push((
             set,
             Candidate {
@@ -201,9 +212,10 @@ pub fn rank(items: Vec<Item>, limit: usize, done: &[String]) -> Vec<Candidate> {
                 score: base,
                 when: item.when,
             },
+            ended_when,
         ));
     }
-    let mut out: Vec<Candidate> = groups.into_iter().map(|(_, c)| c).collect();
+    let mut out: Vec<Candidate> = groups.into_iter().map(|(_, c, _)| c).collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     out.truncate(limit);
     for (i, c) in out.iter_mut().enumerate() {
@@ -340,6 +352,45 @@ mod tests {
         assert_eq!(ranked[0].sources, ["claude session", "markdown"]);
         assert!(ranked[2].text.contains("pottery"));
         assert_eq!(ranked[0].id, 1);
+    }
+
+    #[test]
+    fn merged_ending_uses_latest_session_despite_newer_notes() {
+        let text = "build a grok adapter for the overnight runner";
+        for (old_status, new_status) in [("not done", "completed"), ("completed", "not done")] {
+            let mut old = item(text, "claude session", 2.0, 3);
+            old.ended_with = Some(format!("{old_status}, ask older@example.com"));
+            let mut new = item(text, "codex session", 2.0, 2);
+            new.ended_with = Some(format!("{new_status}, ask builder@example.com"));
+            let note = item(text, "markdown", 2.0, 1);
+            let items = [old, new, note];
+            let expected = format!("{new_status}, ask [redacted]");
+            for order in [
+                [0, 2, 1],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+                [0, 1, 2],
+                [1, 0, 2],
+            ] {
+                let ranked = rank(order.map(|i| items[i].clone()).to_vec(), 10, &[]);
+                assert_eq!(ranked.len(), 1);
+                let candidate = &ranked[0];
+                assert_eq!(
+                    candidate.ended_with.as_deref(),
+                    Some(expected.as_str()),
+                    "{order:?}"
+                );
+                assert_eq!(candidate.text, text);
+                assert_eq!(candidate.mentions, 3);
+                assert_eq!(candidate.when, items[2].when);
+                assert_eq!(
+                    candidate.last_seen,
+                    items[2].when.format("%Y-%m-%d").to_string()
+                );
+                assert_eq!(candidate.id, 1);
+            }
+        }
     }
 
     #[test]

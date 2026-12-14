@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An idea that comes up in several agent sessions carries how the newest of those sessions ended, the reply the picking agent reads to tell whether the work is done. Before, it kept the ending of the mention read first, so an older `not done` reply could stand for a task a newer session had finished (#284 by @tridev-tej).
 - The agents table of the morning report says `kept its morning reserve` for an agent that stopped to keep its reserve, and `stopped after failures` only after three failed runs in a row. Before, an agent that kept its reserve, even one that never ran, read `stopped after failures` (#283 by @tridev-tej).
 - Org notes: a `DEADLINE:`, `SCHEDULED:` or `CLOSED:` line under a checkbox is no longer glued onto its text, as in `Write the release notes DEADLINE: <2026-12-18 Fri>`. Its date still counts as the date of the item (#282 by @tridev-tej).
 - TODO comments are read from repositories with recent commits of your own Git email, now matched in full: with `ann@example.com` set, a repository where only `joann@example.com` committed is skipped. Before, the email was matched as a pattern anywhere in the author, so it also matched longer addresses, and a `.` in it matched any letter (#281 by @tridev-tej).
