@@ -111,6 +111,16 @@ fn pick_failure(outcome: &Outcome) -> String {
     }
 }
 
+/// When a limit lifts, for the night's log: a clock time on the same day, and with its day
+/// otherwise, so a weekly window that resets on Wednesday reads `Wed 09:00`, not `09:00`.
+fn clock(at: DateTime<Local>, now: DateTime<Local>) -> String {
+    if at.date_naive() == now.date_naive() {
+        at.format("%H:%M").to_string()
+    } else {
+        at.format("%a %H:%M").to_string()
+    }
+}
+
 pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     if opts.max_tasks == 0 {
         bail!("max_tasks must be at least 1");
@@ -382,7 +392,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
                         "limit",
                         &states[i].agent.name,
                         "",
-                        &format!("back at {}", until.format("%H:%M")),
+                        &format!("back at {}", clock(until, Local::now())),
                     );
                 }
                 Err(other) => {
@@ -611,7 +621,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                         "",
                         &format!(
                             "resets at {}, after your wake time, so it is done for tonight",
-                            until.format("%H:%M")
+                            clock(until, now)
                         ),
                     );
                     break;
@@ -712,7 +722,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                             "limit",
                             me,
                             "",
-                            &format!("back at {}", until.format("%H:%M")),
+                            &format!("back at {}", clock(until, Local::now())),
                         );
                     }
                     Err(_) => s.no_more_ideas = true,
@@ -846,7 +856,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                     &task.slug,
                     &format!(
                         "back at {} · {} goes back in the queue",
-                        until.format("%H:%M"),
+                        clock(until, Local::now()),
                         task.slug
                     ),
                 );
@@ -959,6 +969,14 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_that_lifts_on_another_day_is_logged_with_its_day() {
+        let now = Local::now();
+        let later = now + chrono::Duration::days(3);
+        assert_eq!(clock(later, now), later.format("%a %H:%M").to_string());
+        assert_eq!(clock(now, now), now.format("%H:%M").to_string());
+    }
 
     #[test]
     fn night_dir_reserves_a_fresh_folder_even_before_events_are_written() {

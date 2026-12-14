@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The night's log names the day when an agent's limit lifts on another day, like `back at Thu 14:30` for a used-up weekly window. Before, it said `back at 14:30`, which reads as later that night (#302 by @cykaan).
 - The picker's reply is read in one pass over its brackets. Before, every `[` was tried against every `]`, so a reply with a few thousand brackets after the list, like an agent's log of its tools, took seconds to read in a release build and over a minute in a debug one (#301 by @cykaan).
 - `sleepytoken config` flags `only = []` under `[sources]`: `only: nothing (no source is read, so no idea is found)`. Before, it showed `only:` with nothing after it, and `ideas` then listed nothing without saying why (#300 by @cykaan).
 - The morning report names the day when an agent's limit lifts on another day, like `at its limit until Wed 09:00` for a used-up weekly window. Before, it said `until 09:00`, which reads as this morning (#299 by @cykaan).
