@@ -115,6 +115,14 @@ pub fn redact(text: &str) -> String {
         Some(re) => re.replace_all(text, "${1}[redacted]@").into_owned(),
         None => text.to_string(),
     };
+    // The value of `Authorization: Basic ...` is base64 of `user:password`. It is short, so no
+    // pattern above catches it. Only the header form is matched, so `Basic authentication` stays.
+    static BASIC_AUTH: OnceLock<Option<Regex>> = OnceLock::new();
+    let basic_auth = BASIC_AUTH
+        .get_or_init(|| Regex::new(r"(?i)(authorization:\s*basic\s+)[A-Za-z0-9+/=._\-]+").ok());
+    if let Some(re) = basic_auth {
+        out = re.replace_all(&out, "${1}[redacted]").into_owned();
+    }
     for re in patterns {
         out = re.replace_all(&out, "[redacted]").into_owned();
     }
@@ -487,6 +495,7 @@ mod tests {
             concat!("hf_", "abcdefghijklmnopqrstuvwxyz123456"),
             "AIzaabcdefghijklmnopqrstuvwxyz0123456",
             "Bearer abcdefghijklmnopqrstuv",
+            concat!("Authorization: Basic ", "YWRtaW46", "aHVudGVyMg=="),
             "password: hunter2hunter2",
             concat!("SECRET_", "KEY=", "Zq7pL2xV", "w9TnR4bK"),
             concat!("PRIVATE_", "KEY: ", "9fK2mQ7x", "Lp3RtW8v"),
@@ -496,6 +505,10 @@ mod tests {
             let out = redact(&format!("x {secret} y"));
             assert!(!out.contains(secret), "{secret} survived: {out}");
         }
+        assert_eq!(
+            redact("Add Basic authentication to the admin page"),
+            "Add Basic authentication to the admin page"
+        );
     }
 
     #[test]
