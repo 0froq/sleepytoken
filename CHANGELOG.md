@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A Markdown note saved with a byte order mark in front, as some Windows editors do, is read like any other: a task on its first line is found, and front matter at the top is skipped, with line numbers unchanged. Before, the invisible mark kept the first line from starting with `- [ ]` or `---`, so that task was lost and the last front matter key and the closing `---` were read as a heading (#207, #247 by @JuanMCanchala).
 - README: the config example shows `reserve_percent` (keep a share of the window for the morning, `0` turns it off) and `sessions` (the folders a custom agent's session files are read from), and the Config section says what `~/.sleepytoken` holds and that `SLEEPYTOKEN_HOME` moves it (#220, #224, #246 by @MikeFTV).
 - Markdown notes: an Obsidian vault synced with git, with both `.obsidian` and `.git` in it, is read when it sits inside a notes folder. Before, the `.git` folder made it look like a code project, so it was skipped. Notes in the templates folder set in `.obsidian/templates.json` are skipped, so a template like `- [ ] {{title}} follow-up` is no longer listed as an idea (#211, #212, #245 by @qinghuanandejiangshi).
 - TODO comments in a file with a non-ASCII name get its name as on disk, like `src/über.rs:1`, instead of `"src/\303\274ber.rs":1`. The limit of 15 TODO comments per repository now counts the ones that are kept, so short comments at the top of a repository, which are skipped, no longer hide the real ones further down (#209, #210, #244 by @qinghuanandejiangshi).
