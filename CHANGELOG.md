@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 (2026-12-14)
+
 - A custom agent whose command has a folder in it, like `./bin/my-agent`, is found from the folder sleepytoken was started in and run by its full path. Before, `status` showed it as installed, but each run started in the task folder and failed with `No such file or directory` (#232).
 - Repository note files are found whatever their case, like `todo.md` or `Ideas.md`, and their location uses the name on disk. Before, only the upper-case names were looked up: on Linux `todo.md` was not read as a note, and on macOS its lines counted twice, once at a `TODO.md` path that does not exist (#208).
 - Azure OpenAI's limit line, `Please retry after 6 seconds.`, sets the wake-up six seconds on, and `try again after 2 minutes` is read the same way. Before, `retry after` was not read, so the night waited `retry_minutes` instead. Qwen's `retry after the reset time`, with no span, is still not a wait (#229).
@@ -12,9 +14,6 @@
 - `retry_minutes = 0` in the config fails with `retry_minutes in config must be at least 1`, in `sleepytoken run` and `sleepytoken config`, like `run_minutes = 0`. Before, `config` showed `0m retry` as if the file were fine, and an agent that hit a limit without a reset time was asked again at once, all night (#223, #225 by @cykaan).
 - Task folder names keep accented Latin letters as plain ones, so `Çeviri dosyalarını güncelle` becomes `ceviri-dosyalarini-guncelle` instead of `eviri-dosyalar-n-g-ncelle`, and `Straße` becomes `strasse`. A title with no Latin letters still gives `task` (#218).
 - The grill step marks each answer with its source, and an answer nothing in your notes, sessions or files backs as `Source: guess`. The morning report opens with a *Guessed answers* section listing those questions per task, with what would settle each one, and the summary line says how many there are to check (`2 guesses to check`). Before, a guess read like any other answer in `GRILL.md`.
-
-## 1.1.0 (2026-12-13)
-
 - Repositories reachable under two names, like `~/code` and `~/Code` on macOS, or through a link, are found once, so each TODO comment counts as one mention instead of two (#98).
 - Ideas hide more kinds of keys as `[redacted]`: temporary AWS keys (`ASIA…`, like `AKIA…`), Stripe secret and restricted keys (`sk_live_…`, `sk_test_…`, `rk_live_…`, `rk_test_…`), GitLab personal access tokens (`glpat-…`) and Hugging Face tokens (`hf_…`). The test keys are now written in two halves, so secret scanners run on the repository find no AWS key in it (#67, #199 by @cykaan).
 - Copilot's limit line, `Rate limited. Pausing 2 pending messages for 5 minutes before continuing.`, sets the wake-up five minutes on. Before, the wait was not read, so the night waited `retry_minutes` instead. `for` without the pause, as in `Ran the tests for 5 minutes.`, is still not a wait (#198 by @cykaan).
