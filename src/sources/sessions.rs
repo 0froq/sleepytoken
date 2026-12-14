@@ -495,6 +495,44 @@ mod tests {
     }
 
     #[test]
+    fn reads_qwen_project_chats() {
+        let root = tempfile::tempdir().unwrap();
+        let chats = root
+            .path()
+            .join("projects")
+            .join("-home-me-app")
+            .join("chats");
+        std::fs::create_dir_all(&chats).unwrap();
+        let body = [
+            r#"{"uuid":"u1","parentUuid":null,"sessionId":"s","timestamp":"2026-12-14T08:00:01.000Z","type":"user","cwd":"/home/me/app","version":"0.5.0","message":{"role":"user","parts":[{"text":"add a dark mode toggle to the settings page"}]}}"#,
+            r#"{"uuid":"u2","parentUuid":"u1","sessionId":"s","timestamp":"2026-12-14T08:00:02.000Z","type":"tool_result","cwd":"/home/me/app","message":{"role":"user","parts":[{"functionResponse":{"name":"read_file","response":{"output":"..."}}}]}}"#,
+            r#"{"uuid":"u3","parentUuid":"u2","sessionId":"s","timestamp":"2026-12-14T08:00:09.000Z","type":"assistant","cwd":"/home/me/app","message":{"role":"model","parts":[{"text":"Added the toggle in settings.tsx."}]}}"#,
+        ]
+        .join("\n");
+        write(&chats, "s.jsonl", &body);
+        let s = read_file(&chats.join("s.jsonl")).unwrap();
+        assert_eq!(s.users, ["add a dark mode toggle to the settings page"]);
+        assert_eq!(
+            s.last_assistant.as_deref(),
+            Some("Added the toggle in settings.tsx.")
+        );
+        assert_eq!(s.cwd.as_deref(), Some(Path::new("/home/me/app")));
+
+        let mut agent = crate::agents::all(&crate::config::Config::default())
+            .into_iter()
+            .find(|a| a.name == "qwen")
+            .unwrap();
+        for s in &mut agent.sessions {
+            s.dir = s
+                .dir
+                .replacen("~/.qwen", &root.path().display().to_string(), 1);
+        }
+        let (items, files) = read_agent(&agent, 21, &root.path().join("nights"));
+        assert_eq!(files, 1);
+        assert_eq!(items[0].text, "add a dark mode toggle to the settings page");
+    }
+
+    #[test]
     fn folder_filters_match_on_every_platform() {
         let root = tempfile::tempdir().unwrap();
         let chat = r#"{"sessionId":"s","messages":[{"type":"user","content":"make a small landing page for my app"}]}"#;

@@ -177,7 +177,12 @@ const BUILTINS: &[Builtin] = &[
         name: "qwen",
         command: &["qwen", "--yolo", "{prompt}"],
         limits: &[r"(?i)(?:quota (?:limit|reached)|out of quota|insufficient quota)"],
-        sessions: &[("~/.qwen/tmp", &["json"], Some("/chats/"))],
+        // Current Qwen Code writes `projects/<project>/chats/<session>.jsonl`; older versions
+        // wrote `tmp/<hash>/chats/*.json`, as Gemini CLI did.
+        sessions: &[
+            ("~/.qwen/projects", &["jsonl"], Some("/chats/")),
+            ("~/.qwen/tmp", &["json"], Some("/chats/")),
+        ],
         usage: UsageKind::None,
     },
     Builtin {
