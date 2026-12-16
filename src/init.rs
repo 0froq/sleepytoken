@@ -453,8 +453,9 @@ fn format_show_with(
     if !cfg.sources.skip.is_empty() {
         source_parts.push(format!("skip: {}", marked(&cfg.sources.skip)));
     }
-    // The sources skip a missing folder without a word, so say it here (#135). An `org` entry
-    // can be a file, so this checks that the path exists, not that it is a folder.
+    // The sources and session readers skip a missing folder without a word, so say it here
+    // (#135). An `org` entry can be a file, so this checks that the path exists, not that it is
+    // a folder.
     let found = |paths: &[String]| {
         paths
             .iter()
@@ -540,7 +541,7 @@ fn format_show_with(
             if let Some(sessions) = &over.sessions
                 && !sessions.is_empty()
             {
-                notes.push(format!("sessions: {}", sessions.join(", ")));
+                notes.push(format!("sessions: {}", found(sessions)));
             }
             let mut invalid_patterns = Vec::new();
             let mut empty_pattern = false;
@@ -933,6 +934,32 @@ skip = ["markdown", "my-agent", "claude"]
             "{out}"
         );
         assert_eq!(out.matches("(not found)").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn format_show_marks_a_missing_agent_sessions_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let there = tmp.path().join("sessions");
+        std::fs::create_dir(&there).unwrap();
+        let missing = tmp.path().join("no-such-sessions");
+        let cfg: Config = toml::from_str(&format!(
+            "[agents.codex]
+sessions = [{:?}, {:?}]
+",
+            there.display().to_string(),
+            missing.display().to_string()
+        ))
+        .unwrap();
+        let out = ui::shown(&show(&cfg, None).unwrap());
+        assert!(
+            out.contains(&format!(
+                "sessions: {}, {} (not found)",
+                there.display(),
+                missing.display()
+            )),
+            "{out}"
+        );
+        assert_eq!(out.matches("(not found)").count(), 1, "{out}");
     }
 
     #[test]
