@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A task that gave up after repeated failures is counted in the report's header and in the `good morning` line and notification: `0 done, 0 in progress, 1 gave up`. Before, it was in neither count, so a night where every task gave up read `0 done, 0 in progress`, the same as a night with nothing to do. A night with no task that gave up reads as before (#367, #400 by @luciertanner).
 - The report's `Keep` line for a fix branch says its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so you run those checks before you merge, and the README says the same. Before, nothing said the hooks were skipped (#447, #452 by @ibnaleem).
 - A Dataview task field, like `[due:: 2026-12-18]` or `(repeat:: every day)`, is dropped from the idea text. Before, it stayed in the text. Brackets that are not a field, like `[draft]`, `[[Page]]` and `(see the Foo::bar docs)`, stay (#312, #451 by @mjmajlesi).
 - Obsidian Tasks dependency fields, `🆔 beta1` and `⛔ beta1,blog_2`, and `🏁 keep` or `🏁 delete` are dropped from the idea text, like the dates. A sign with no value after it stays. Before, they stayed in the text that is ranked and sent to the picking agent (#311, #450 by @mjmajlesi).
