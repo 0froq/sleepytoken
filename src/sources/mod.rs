@@ -325,7 +325,8 @@ fn without_priority(task: &str) -> &str {
 /// `🆔` and `⛔` with the task ids they name; and `🏁 keep` / `🏁 delete` for what to do
 /// once the task is done. They are metadata the plugin keeps at the end of the line, not
 /// part of the idea, and they change each time the task is rescheduled. Any other emoji,
-/// and a sign with no value after it, stay.
+/// a sign with no value after it, and brackets that are not a Dataview field stay. The
+/// same fields in Dataview format, as `[due:: 2026-12-18]` or `(repeat:: every day)`, go too.
 fn without_task_signs(text: &str) -> Cow<'_, str> {
     const DATE_SIGNS: [char; 4] = ['📅', '⏳', '🛫', '➕'];
     const PRIORITY_SIGNS: [char; 5] = ['🔺', '⏫', '🔼', '🔽', '⏬'];
@@ -345,6 +346,38 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             }
         });
         (shaped && !rest[10..].starts_with(|c: char| c.is_ascii_digit())).then_some(10)
+    }
+    // A Dataview inline field, `[due:: 2026-12-18]` or `(repeat:: every day)`: a name of
+    // letters, digits, `-` or `_`, then `::`, a space and a value up to the closing
+    // bracket. `[draft]`, `[[Page]]` and `(see the Foo::bar docs)` are not fields.
+    fn dataview_field_len(rest: &str) -> Option<usize> {
+        let (open, close) = match rest.chars().next()? {
+            '[' => ('[', ']'),
+            '(' => ('(', ')'),
+            _ => return None,
+        };
+        let inner = &rest[open.len_utf8()..];
+        let name_len = inner
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+            .count();
+        if name_len == 0 {
+            return None;
+        }
+        let after_name = inner[name_len..].strip_prefix("::")?;
+        let value = after_name.strip_prefix([' ', '\t'])?;
+        let end = value.find(close)?;
+        if value[..end].trim().is_empty() {
+            return None;
+        }
+        Some(
+            open.len_utf8()
+                + name_len
+                + 2
+                + (after_name.len() - value.len())
+                + end
+                + close.len_utf8(),
+        )
     }
     fn id_list_len(rest: &str) -> Option<usize> {
         fn id_len(id: &str) -> usize {
@@ -377,6 +410,8 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             || PRIORITY_SIGNS.contains(&c)
             || ID_SIGNS.contains(&c)
             || c == DONE_SIGN
+            || c == '['
+            || c == '('
     }) {
         return Cow::Borrowed(text);
     }
@@ -396,6 +431,8 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         } else if c == DONE_SIGN {
             let spaced = after_sign(after).trim_start_matches([' ', '\t']);
             done_action_len(spaced).map(|n| &spaced[n..])
+        } else if c == '[' || c == '(' {
+            dataview_field_len(rest).map(|n| &rest[n..])
         } else {
             None
         };
@@ -1183,6 +1220,19 @@ mod tests {
         // An id or done sign with no value after it stays.
         assert_eq!(without_task_signs("Write 🆔"), "Write 🆔");
         assert_eq!(without_task_signs("Write 🏁 later"), "Write 🏁 later");
+        assert_eq!(
+            without_task_signs("Draft the launch post [due:: 2026-12-18] [priority:: high]"),
+            "Draft the launch post"
+        );
+        assert_eq!(
+            without_task_signs("Clean up the inbox (repeat:: every day)"),
+            "Clean up the inbox"
+        );
+        // Brackets that are not a Dataview field stay.
+        assert_eq!(
+            without_task_signs("Read [draft] notes on [[Page]] (see the Foo::bar docs)"),
+            "Read [draft] notes on [[Page]] (see the Foo::bar docs)"
+        );
         // The continuation line of a task is cleaned too.
         let body =
             "- [ ] Write the release notes for the beta\n  see the changelog 📅 2026-12-18 🔼\n";
