@@ -720,6 +720,13 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
+                // The graph itself can be named logseq too. Only its internal folder holds backups.
+                if name == "logseq"
+                    && e.file_type().is_dir()
+                    && e.path().join("config.edn").is_file()
+                {
+                    return false;
+                }
                 let archive_dir = e.depth() > 0
                     && e.file_type().is_dir()
                     && ["archive", "archives"]
@@ -1166,6 +1173,33 @@ Pro covers teams up to five people, with a trial of seven days.
         assert!(is_archive(Path::new("a/todo_archive.org")));
         assert!(!is_archive(Path::new("a/unarchived.org")));
         assert!(!is_archive(Path::new("a/archive-migration.org")));
+    }
+
+    #[test]
+    fn logseq_backups_do_not_count_as_notes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let graph = tmp.path().join("logseq");
+        let internal = graph.join("logseq");
+        // Joined part by part: the location is compared as text, and on Windows a `/` inside a
+        // joined part stays a `/` while the reader's path has `\`.
+        let page = graph.join("pages").join("plans.org");
+        std::fs::create_dir_all(graph.join("pages")).unwrap();
+        std::fs::create_dir_all(internal.join("bak/pages/plans")).unwrap();
+        std::fs::create_dir_all(internal.join("version-files/base/pages")).unwrap();
+        std::fs::write(internal.join("config.edn"), "").unwrap();
+        std::fs::write(
+            &page,
+            "* TODO Plan the spring trip to the coast with friends\n",
+        )
+        .unwrap();
+        std::fs::copy(&page, internal.join("bak/pages/plans/backup.org")).unwrap();
+        std::fs::copy(&page, internal.join("version-files/base/pages/plans.org")).unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.org.push(graph.display().to_string());
+        let (items, files) = org(&cfg);
+        assert_eq!((items.len(), files), (1, 1));
+        assert_eq!(items[0].location, format!("{}:1", util::tilde(&page)));
     }
 
     #[test]
