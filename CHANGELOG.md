@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ideas under a Logseq heading block, like `- ## Ideas` with the ideas indented under it, are read, with `(under "Ideas")`. Before, the heading was a list item, so it set no heading and the ideas under it were never read. A tag like `- #work` does not set the heading (#334, #420 by @kanalia7355).
 - The Org source skips Logseq's internal `logseq` folder, the one with `config.edn`, as the Markdown source does, so the backups in `logseq/bak` and `logseq/version-files` are not read. Before, a task on an `.org` page counted twice. A graph folder that is itself named `logseq` is still read (#342, #419 by @kanalia7355).
 - A bare `#` comment line and `: ` fixed-width lines under an Org task are no longer glued onto it. Before, `TODO: Answer the mail from the bank about the card` also carried the comment and a `: curl ...` line. Drawer lines like `:END:` are read as before (#348, #417 by @kanalia7355).
 - An Org timestamp in a heading, like `<2026-12-15 Mon 10:00>` or `[2026-12-15 Tue]`, a range or a time span included, is left out of the idea text, wherever it sits in the title. Before, it stayed in the text, as in `TODO: Call the bank about the card <2026-12-15 Mon 10:00>`. Other brackets, like `[draft]` or a link, and a date inside a link stay (#333, #416 by @kanalia7355).

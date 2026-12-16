@@ -495,6 +495,14 @@ fn ideas_in_lines(
             heading = h.to_string();
             continue;
         }
+        // In Logseq every line is a block, so a heading is a list item: `- ## Ideas`,
+        // with its children indented under it. A tag like `- #work` is not a heading.
+        if depth == 0
+            && let Some(h) = after_list_marker(line).and_then(heading_text)
+        {
+            heading = h.to_string();
+            continue;
+        }
         let is_setext = depth == 0
             && after_list_marker(line).is_none()
             && lines.get(i + 1).is_some_and(|next| {
@@ -971,6 +979,23 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].text, "Add a weekly digest of finished tasks");
         assert_eq!(items[0].location, "notes.md:5");
+    }
+
+    #[test]
+    fn logseq_heading_blocks_set_the_heading() {
+        // In Logseq a heading is a list item, with its children indented under it (#334).
+        let body = "- ## Ideas\n\t- Build a timer app that tracks pomodoros\n\t- Add a weekly digest of finished tasks\n- #work\n\t- Draw a chart of tokens used per night\n";
+        let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Ideas\") Build a timer app that tracks pomodoros",
+                "(under \"Ideas\") Add a weekly digest of finished tasks",
+                // `- #work` is a tag, not a heading, so it does not change the heading.
+                "(under \"Ideas\") Draw a chart of tokens used per night",
+            ]
+        );
     }
 
     #[test]
