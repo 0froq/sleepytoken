@@ -128,7 +128,7 @@ Every agent installed on your `PATH` takes part. Each one runs headless, in the 
 | Antigravity CLI (`agy`) | `agy -p --mode accept-edits --sandbox`, `proceed-in-sandbox`, `git push`, `gh` and publishing denied | `agy usage --json`: 5-hour and weekly windows, remaining percent and reset time |
 | Grok CLI | `grok -p` | its limit message |
 | Cursor | `cursor-agent -p --force`, nothing blocked | its limit message |
-| Copilot CLI | `copilot -p --allow-all-tools`, `git push` and `gh` denied | its limit message |
+| Copilot CLI | `copilot -p --allow-all-tools`, `git push`, `gh`, `npm publish` and `cargo publish` denied | its limit message |
 | OpenCode, Qwen Code, Droid, Amp, Goose, Crush, Aider | their headless modes (Qwen `--yolo`, Droid `--auto medium`, Amp `--dangerously-allow-all`, Aider `--yes-always`), no deny list or sandbox from sleepytoken | their limit messages |
 | Anything else | your command in the config | the patterns you give it |
 
@@ -260,7 +260,7 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
   - Codex runs in its `workspace-write` sandbox, which limits where it can write, but with network access on
     (`sandbox_workspace_write.network_access=true`), so it can reach the internet for research and packages.
     Nothing blocks a request it sends.
-  - Copilot runs with all tools allowed and only `git push` and `gh` denied.
+  - Copilot runs with all tools allowed and only `git push`, `gh`, `npm publish` and `cargo publish` denied.
   - Droid runs at `--auto medium`, its own middle level of what it may do without asking.
   - Gemini, Qwen, Cursor, Amp, Aider and the others (Grok, OpenCode, Goose, Crush) are started with no
     block at all; sleepytoken passes no deny list or sandbox to them.
