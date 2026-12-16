@@ -45,6 +45,31 @@ fn unknown_agents_are_named_before_the_night_starts() {
 }
 
 #[test]
+fn a_custom_agent_given_by_path_is_named_by_its_path_when_missing() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[agents.mine]\ncommand = [\"~/bin/my-agent\", \"{prompt}\"]\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .env("HOME", root.path())
+        .env("PATH", root.path())
+        .args(["run", "--dry-run", "--for", "1h", "--agents", "mine"])
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("no agent in --agents is installed (mine: ~/bin/my-agent not found)"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn missing_agents_are_reported_before_the_night_starts() {
     let root = tempfile::tempdir().unwrap();
     let out = root.path().join("nights");
@@ -86,7 +111,7 @@ fn missing_agents_are_reported_before_the_night_starts() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("no agent in --agents is on PATH"),
+        stderr.contains("no agent in --agents is installed"),
         "{stderr}"
     );
     assert!(stderr.contains("ghost"), "{stderr}");
@@ -134,7 +159,7 @@ fn spaces_and_a_trailing_comma_in_agents_are_not_names() {
         assert!(!stderr.contains("unknown agent"), "{list:?}: {stderr}");
         // Neither is installed here, so the night names both as missing.
         assert!(
-            stderr.contains("no agent in --agents is on PATH"),
+            stderr.contains("no agent in --agents is installed"),
             "{list:?}: {stderr}"
         );
     }

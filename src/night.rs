@@ -178,10 +178,23 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     }
     if runnable.is_empty() {
         if let Some(only) = &opts.only_agents {
-            bail!(
-                "no agent in --agents is on PATH (looked for {})",
-                only.join(", ")
-            );
+            // Name the first word of each command, not just the agent: a custom
+            // agent is often a path like `~/bin/my-agent`, which is not looked
+            // up on PATH at all, so "on PATH (looked for mine)" says neither
+            // what is missing nor what to fix (#331).
+            let missing = every
+                .iter()
+                .filter(|a| only.contains(&a.name))
+                .map(|a| {
+                    format!(
+                        "{}: {} not found",
+                        a.name,
+                        a.command.first().map_or("", String::as_str)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            bail!("no agent in --agents is installed ({missing})");
         }
         bail!(
             "no coding agent found on PATH (looked for {})",

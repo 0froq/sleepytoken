@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run --agents mine` with a custom agent whose command is a missing path, like `~/bin/my-agent`, now says `no agent in --agents is installed (mine: ~/bin/my-agent not found)`, naming the file to fix. Before, it said `no agent in --agents is on PATH (looked for mine)`, although a path is not looked up on `PATH` at all (#331, #421 by @kanalia7355).
 - Logseq tasks marked `WAIT`, `STARTED` or `IN-PROGRESS` are read as open tasks, like `TODO`, `DOING`, `LATER`, `NOW` and `WAITING`. Before, a task you had marked as started was never read (#335, #418 by @kanalia7355).
 - goose's older `.jsonl` sessions, whose first line holds `working_dir`, get their repository, like other agents' sessions, so an idea from a session inside the output folder is skipped and the idea shows its `~/app`. Before, `working_dir` was not read, so these sessions had no repository (#377, #404 by @openagents-bot).
 - `pin "continue <folder>/"` with a trailing `/` (or `\` on Windows), as tab completion gives it, is the same pin as `continue <folder>`: the second `pin` says `already pinned for tonight`. Before, the folder was kept as typed, so the night made two tasks from it, `menu-bar-app` and `menu-bar-app-2`, both working in the one folder (#366, #401 by @luciertanner).
