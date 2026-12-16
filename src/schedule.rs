@@ -152,7 +152,9 @@ pub fn format_span(dur: Duration) -> String {
     }
     let hours = total_mins / 60;
     let mins = total_mins % 60;
-    if hours > 0 {
+    if hours >= 24 {
+        format!("{}d {}h {mins}m", hours / 24, hours % 24)
+    } else if hours > 0 {
         format!("{hours}h {mins}m")
     } else {
         format!("{mins}m")
@@ -238,6 +240,9 @@ mod tests {
         assert_eq!(format_span(Duration::minutes(45)), "45m");
         assert_eq!(format_span(Duration::minutes(135)), "2h 15m");
         assert_eq!(format_span(Duration::hours(9)), "9h 0m");
+        assert_eq!(format_span(Duration::minutes(23 * 60 + 59)), "23h 59m");
+        assert_eq!(format_span(Duration::hours(24)), "1d 0h 0m");
+        assert_eq!(format_span(Duration::minutes(72 * 60 + 9)), "3d 0h 9m");
     }
 
     #[test]

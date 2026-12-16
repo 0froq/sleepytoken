@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A wait of 24 hours or more, like a limit that lifts in three days, shows a day part: `(in 3d 0h 9m)`. Shorter spans read as before, like `7h 49m`. Before, it read `(in 72h 9m)` (#512, #547 by @tannn86).
 - `run --until` started after the half minute shows a span that matches the two times it prints, like `17:41 → 19:41 (2h 0m)`, and `--for 6h` still reads `6h 0m`. Before, it read `(1h 59m)`, as the seconds of the start were counted (#517, #546 by @streamlocal).
 - `report` and `replay` take the bare name of a night, like `report 2026-12-16`, from any folder, and look for it in the out folder. Before, the name was read as a path from the current folder, so it said `no night folder at 2026-12-16` unless you were inside the out folder (#523, #545 by @streamlocal).
 - `pin` compares the text ignoring case and repeated spaces, so `Write a haiku about tokens`, `write a haiku about tokens` and `Write a haiku  about tokens` are one pin: the second and third say `already pinned for tonight`, and the queue keeps the first spelling. `continue` folders are compared as before. Before, each was queued and the night made three tasks doing the same thing (#529, #544 by @streamlocal).
