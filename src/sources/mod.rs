@@ -498,6 +498,39 @@ fn logseq_planning(line: &str) -> bool {
         })
 }
 
+/// A Logseq Org block marker line, like `#+BEGIN_COMMENT` or `#+end_src`: whether it opens
+/// (`true`) or closes (`false`) a block, and the block name in capitals. Anything after the
+/// name, like the language in `#+BEGIN_SRC rust`, is not part of it.
+fn org_block_marker(line: &str) -> Option<(bool, String)> {
+    let rest = line.strip_prefix("#+")?;
+    let (opens, rest) = if rest
+        .get(..6)
+        .is_some_and(|s| s.eq_ignore_ascii_case("BEGIN_"))
+    {
+        (true, &rest[6..])
+    } else if rest
+        .get(..4)
+        .is_some_and(|s| s.eq_ignore_ascii_case("END_"))
+    {
+        (false, &rest[4..])
+    } else {
+        return None;
+    };
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect();
+    let after = &rest[name.len()..];
+    (!name.is_empty() && (after.is_empty() || after.starts_with([' ', '\t'])))
+        .then(|| (opens, name.to_ascii_uppercase()))
+}
+
+/// Org blocks whose contents are not note text, as in a code fence: a comment, an example,
+/// source code, a query or an export. Other blocks, like `QUOTE`, hold text that is read.
+fn org_block_is_skipped(name: &str) -> bool {
+    matches!(name, "COMMENT" | "EXAMPLE" | "SRC" | "QUERY" | "EXPORT")
+}
+
 /// `text` without an Obsidian block ID at its very end: a space, `^`, then
 /// letters, digits and `-`, as in `Write the release notes ^release-notes`.
 /// Obsidian hides the ID when the note is shown, so it is not part of the
@@ -565,6 +598,7 @@ fn ideas_in_lines(
     let lines: Vec<&str> = body.lines().collect();
     let mut heading = String::new();
     let mut open_fence: Option<(usize, String)> = None;
+    let mut open_org_block: Option<(usize, String)> = None;
     let mut open_comment = None;
     let mut skip_next = false;
     let mut front_matter = lines.first().is_some_and(|l| l.trim() == "---")
@@ -597,6 +631,30 @@ fn ideas_in_lines(
             continue;
         }
         open_fence = None;
+        // A quoted Org block ends with its quote, like a quoted fence. Inside a skipped
+        // block nothing is read and no heading is set, as in a code fence; only the
+        // matching `#+END_` line closes it.
+        if let Some((open_depth, open)) = &open_org_block
+            && depth >= *open_depth
+        {
+            if depth == *open_depth
+                && let Some((false, name)) = org_block_marker(quoted)
+                && name == *open
+            {
+                open_org_block = None;
+            }
+            continue;
+        }
+        open_org_block = None;
+        if open_comment.is_none()
+            && let Some((opens, name)) = org_block_marker(quoted)
+        {
+            if opens && org_block_is_skipped(&name) {
+                open_org_block = Some((depth, name));
+            }
+            // A marker line itself is never an idea, whatever block it names.
+            continue;
+        }
         if open_comment.is_none()
             && let Some((marker, _)) = fence
         {
@@ -717,6 +775,7 @@ fn ideas_in_lines(
                 || after_list_marker(next).is_some()
                 || logseq_property(next)
                 || logseq_planning(next)
+                || org_block_marker(next).is_some()
                 || code_fence(next).is_some()
                 || ideas::starts_like_idea(next)
             {
@@ -1199,6 +1258,27 @@ mod tests {
                 ["Idea: Add export settings", "Idea: Add a print layout"]
             );
         }
+
+        // Logseq writes Org blocks in Markdown pages (#338): nothing inside a comment or
+        // example block is read or sets a heading, and a quote marker under a task is
+        // not glued onto it.
+        let body = "- Old plan, kept for reference\n  #+BEGIN_COMMENT\n  TODO: Rewrite the scheduler in Go\n  #+END_COMMENT\n- Example for the docs\n  #+BEGIN_EXAMPLE\n  # TODO: replace this with the real install command\n  #+END_EXAMPLE\n- TODO Write the release notes for the beta\n  #+BEGIN_QUOTE\n  Keep it short\n  #+END_QUOTE\n";
+        let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(texts, ["Write the release notes for the beta"]);
+
+        // The other skipped blocks, in any case, end only at their matching `#+END_`
+        // line, and a stray marker is not glued onto the task above it either.
+        let body = "- [ ] Write the release notes for the beta\n#+END_QUOTE\n#+begin_src rust\nTODO: example code, not an idea\n#+END_EXAMPLE\n# Still code, not a heading\n#+End_Src\n#+BEGIN_QUERY\nTODO: a query, not an idea\n#+END_QUERY\n#+BEGIN_EXPORT html\nTODO: exported, not an idea\n#+END_EXPORT\n- [ ] Build a tiny menu bar token meter\n";
+        let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Write the release notes for the beta",
+                "Build a tiny menu bar token meter",
+            ]
+        );
     }
 
     #[test]

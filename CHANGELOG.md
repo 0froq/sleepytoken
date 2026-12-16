@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Logseq Org blocks in Markdown pages are read as blocks: nothing inside a `#+BEGIN_COMMENT`, `#+BEGIN_EXAMPLE`, `#+BEGIN_SRC`, `#+BEGIN_QUERY` or `#+BEGIN_EXPORT` block (in any case) is an idea or a heading, as in a code fence, and a `#+BEGIN_...` or `#+END_...` line under a task, like `#+BEGIN_QUOTE`, is no longer glued onto it. Before, a `TODO:` in a comment block was listed as an idea and a `# TODO: ...` in an example block became the heading of every task after it (#338, #424 by @kanalia7355).
 - `run --agents mine` with a custom agent whose command is a missing path, like `~/bin/my-agent`, now says `no agent in --agents is installed (mine: ~/bin/my-agent not found)`, naming the file to fix. Before, it said `no agent in --agents is on PATH (looked for mine)`, although a path is not looked up on `PATH` at all (#331, #421 by @kanalia7355).
 - Logseq tasks marked `WAIT`, `STARTED` or `IN-PROGRESS` are read as open tasks, like `TODO`, `DOING`, `LATER`, `NOW` and `WAITING`. Before, a task you had marked as started was never read (#335, #418 by @kanalia7355).
 - goose's older `.jsonl` sessions, whose first line holds `working_dir`, get their repository, like other agents' sessions, so an idea from a session inside the output folder is skipped and the idea shows its `~/app`. Before, `working_dir` was not read, so these sessions had no repository (#377, #404 by @openagents-bot).
