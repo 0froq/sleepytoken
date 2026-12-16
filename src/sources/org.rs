@@ -704,6 +704,13 @@ fn org_dirs(cfg: &Config) -> Vec<PathBuf> {
     dirs
 }
 
+/// `inbox.org`, `Plans.Org` and `TODO.ORG` are all org files.
+fn is_org(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("org"))
+}
+
 /// Org's archive file names: `archive.org` and `<name>_archive.org`
 /// (`.org_archive` files are never read, as only `.org` files are).
 fn is_archive(p: &Path) -> bool {
@@ -758,10 +765,7 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
             let p = entry.path();
             // No file-age cutoff: open tasks stay open however old the file is.
             // Old notes are left out by their own dates in `parse`.
-            if entry.file_type().is_file()
-                && p.extension().is_some_and(|e| e == "org")
-                && !is_archive(p)
-            {
+            if entry.file_type().is_file() && is_org(p) && !is_archive(p) {
                 files.push(p.to_path_buf());
             }
         }
@@ -1195,6 +1199,18 @@ Pro covers teams up to five people, with a trial of seven days.
         assert!(is_archive(Path::new("a/todo_archive.org")));
         assert!(!is_archive(Path::new("a/unarchived.org")));
         assert!(!is_archive(Path::new("a/archive-migration.org")));
+        assert!(is_archive(Path::new("a/ARCHIVE.ORG")));
+        assert!(is_archive(Path::new("a/todo_archive.Org")));
+    }
+
+    #[test]
+    fn org_extensions_ignore_case() {
+        for name in ["a.org", "B.ORG", "c.Org", "inbox.ORG", "Plans.Org"] {
+            assert!(is_org(Path::new(name)), "{name}");
+        }
+        for name in ["d.org_archive", "e.org~", "notes.md", "org"] {
+            assert!(!is_org(Path::new(name)), "{name}");
+        }
     }
 
     #[test]
