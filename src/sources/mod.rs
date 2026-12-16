@@ -165,8 +165,9 @@ fn code_fence(line: &str) -> Option<(&str, &str)> {
 }
 
 /// The text of a Markdown heading: 1 to 6 `#` marks, then a space or the end of the line.
-/// `#work` or `#project/sleepytoken` is an Obsidian or Logseq tag, not a heading.
-fn heading_text(line: &str) -> Option<&str> {
+/// `#work` or `#project/sleepytoken` is an Obsidian or Logseq tag, not a heading. The name is
+/// what a reader sees: see [`plain_heading`].
+fn heading_text(line: &str) -> Option<String> {
     let marks = line.bytes().take_while(|&b| b == b'#').count();
     let rest = &line[marks..];
     if !(1..=6).contains(&marks) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
@@ -178,10 +179,53 @@ fn heading_text(line: &str) -> Option<&str> {
     let closing = text.bytes().rev().take_while(|&b| b == b'#').count();
     let before = &text[..text.len() - closing];
     if closing > 0 && before.ends_with([' ', '\t']) {
-        Some(before.trim())
+        Some(plain_heading(before.trim()))
     } else {
-        Some(text.trim())
+        Some(plain_heading(text.trim()))
     }
+}
+
+/// A heading as it reads: without the `**`, `__`, `*` or `_` around its words, and with a wiki
+/// link as the name Obsidian shows (`[[Page|Alias]]` is `Alias`). A `_` or `*` inside a word,
+/// like `snake_case`, or standing alone, like `a * b`, stays.
+fn plain_heading(text: &str) -> String {
+    let mut linked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("]]") else { break };
+        let target = &after[..close];
+        linked.push_str(&rest[..open]);
+        linked.push_str(target.rsplit_once('|').map_or(target, |(_, alias)| alias));
+        rest = &after[close + 2..];
+    }
+    linked.push_str(rest);
+
+    let chars: Vec<char> = linked.chars().collect();
+    let mut out = String::with_capacity(linked.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c != '*' && c != '_' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let end = i + chars[i..].iter().take_while(|&&m| m == c).count();
+        let before = i.checked_sub(1).map(|b| chars[b]);
+        let after = chars.get(end).copied();
+        let word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
+        let space = |ch: Option<char>| ch.is_none_or(char::is_whitespace);
+        // A mark opens emphasis before a word or closes it after one; inside a word, or
+        // between spaces, it is text.
+        let opens = !word(before) && !space(after);
+        let closes = !space(before) && !word(after);
+        if !(opens || closes) {
+            out.extend(&chars[i..end]);
+        }
+        i = end;
+    }
+    out
 }
 
 /// What follows a Markdown list marker (`-`, `*`, `+`, `1.` or `1)`) and its space, or None when
@@ -904,7 +948,7 @@ fn ideas_in_lines(
         if depth == 0
             && let Some(h) = heading_text(line)
         {
-            heading = h.to_string();
+            heading = h;
             continue;
         }
         // In Logseq every line is a block, so a heading is a list item: `- ## Ideas`,
@@ -923,7 +967,7 @@ fn ideas_in_lines(
                     && (next.chars().all(|c| c == '=') || next.chars().all(|c| c == '-'))
             });
         if is_setext {
-            heading = line.to_string();
+            heading = plain_heading(line);
             skip_next = true;
             continue;
         }
@@ -1441,13 +1485,62 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].text.ends_with("tokens left #project/sleepytoken"));
 
-        assert_eq!(heading_text("## Ideas"), Some("Ideas"));
-        assert_eq!(heading_text("## Ideas ##"), Some("Ideas"));
-        assert_eq!(heading_text("## Ideas #"), Some("Ideas"));
-        assert_eq!(heading_text("## Learn C#"), Some("Learn C#"));
-        assert_eq!(heading_text("#"), Some(""));
+        assert_eq!(heading_text("## Ideas").as_deref(), Some("Ideas"));
+        assert_eq!(heading_text("## Ideas ##").as_deref(), Some("Ideas"));
+        assert_eq!(heading_text("## Ideas #").as_deref(), Some("Ideas"));
+        assert_eq!(heading_text("## Learn C#").as_deref(), Some("Learn C#"));
+        assert_eq!(heading_text("#").as_deref(), Some(""));
+        // Emphasis marks and wiki link brackets are not part of the name (#327).
+        assert_eq!(
+            heading_text("## **Next steps**").as_deref(),
+            Some("Next steps")
+        );
+        assert_eq!(
+            heading_text("## __Next steps__").as_deref(),
+            Some("Next steps")
+        );
+        assert_eq!(heading_text("## [[Someday]]").as_deref(), Some("Someday"));
+        assert_eq!(heading_text("## [[Page|Alias]]").as_deref(), Some("Alias"));
+        assert_eq!(heading_text("## _Ideas_").as_deref(), Some("Ideas"));
+        assert_eq!(heading_text("## *Ideas*").as_deref(), Some("Ideas"));
+        assert_eq!(heading_text("## ***Ideas***").as_deref(), Some("Ideas"));
+        assert_eq!(
+            heading_text("## **[[Someday]]** _maybe_").as_deref(),
+            Some("Someday maybe")
+        );
+        assert_eq!(
+            heading_text("## snake_case notes").as_deref(),
+            Some("snake_case notes")
+        );
+        assert_eq!(
+            heading_text("## 2*3 and a * b").as_deref(),
+            Some("2*3 and a * b")
+        );
         assert_eq!(heading_text("#work"), None);
         assert_eq!(heading_text("####### seven marks"), None);
+    }
+
+    #[test]
+    fn a_list_under_an_emphasised_heading_is_read() {
+        let body = "## **Next steps**
+- write the import script for old notes
+
+## [[Someday]]
+- port my blog to a static site generator
+
+## _Ideas_
+- a weather map for my running routes
+";
+        let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Next steps\") write the import script for old notes",
+                "(under \"Someday\") port my blog to a static site generator",
+                "(under \"Ideas\") a weather map for my running routes",
+            ]
+        );
     }
 
     #[test]
