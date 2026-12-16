@@ -125,12 +125,91 @@ fn obsidian_templates_dir(vault: &Path) -> Option<PathBuf> {
     Some(vault.join(folder))
 }
 
+/// The Daily notes template file named in `.obsidian/daily-notes.json`. Obsidian stores the
+/// vault-relative path without `.md`, and the file need not sit in the Templates folder.
+fn obsidian_daily_template_file(vault: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(vault.join(".obsidian/daily-notes.json")).ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let template = parsed
+        .get("template")?
+        .as_str()?
+        .trim()
+        .trim_matches(['/', '\\']);
+    if template.is_empty() {
+        return None;
+    }
+    Some(vault.join(format!("{template}.md")))
+}
+
+/// Whether `path` is the daily-notes template file. The name in `daily-notes.json` may differ
+/// in case from the file on disk (`meta/daily template` for `Meta/Daily template.md`), so an
+/// exact path comparison would let the template through. Compare canonical paths where both
+/// sides resolve — that also catches a link to the template — and fall back to a
+/// case-insensitive comparison when one side does not resolve, as a differently cased name
+/// does not on a case-sensitive disk. Two distinct files that differ only in case both resolve
+/// to different canonical paths, so the non-template one is still read.
+fn is_daily_template_file(path: &Path, template: &Path) -> bool {
+    let same_name_ignoring_case = {
+        let mut path_parts = path.components();
+        let mut template_parts = template.components();
+        loop {
+            match (path_parts.next(), template_parts.next()) {
+                (None, None) => break true,
+                (Some(a), Some(b)) => {
+                    let (a, b) = (a.as_os_str(), b.as_os_str());
+                    let equal = match (a.to_str(), b.to_str()) {
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        _ => a == b,
+                    };
+                    if !equal {
+                        break false;
+                    }
+                }
+                _ => break false,
+            }
+        }
+    };
+    // Only a Markdown file can be collected as a note, so only those need the canonical
+    // comparison when the names differ by more than case.
+    if !same_name_ignoring_case && !is_markdown(path) {
+        return false;
+    }
+    match (std::fs::canonicalize(path), std::fs::canonicalize(template)) {
+        (Ok(path), Ok(template)) => {
+            path == template || (same_name_ignoring_case && same_file(&path, &template))
+        }
+        _ => same_name_ignoring_case,
+    }
+}
+
+/// Whether two canonical paths name the same file even when their spelling differs in case,
+/// as canonicalisation may keep the requested case on a case-insensitive disk.
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    // Distinct files differing only in case cannot sit side by side on the usual
+    // case-insensitive disks here, so a case-insensitive match is the same file.
+    a.to_str()
+        .zip(b.to_str())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
 pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
     let max_age = (cfg.days() * 8).max(60);
     let mut files: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     for dir in note_dirs(cfg) {
         let mut skipped_templates: Vec<PathBuf> =
             obsidian_templates_dir(&dir).into_iter().collect();
+        let mut skipped_template_files: Vec<PathBuf> =
+            obsidian_daily_template_file(&dir).into_iter().collect();
         // Within one folder, a subfolder reached through several links (or a link back up
         // the tree) is walked once, as in the Org source. Each configured folder keeps its
         // own depth allowance. Remember the shallowest depth each folder was walked at: a
@@ -193,6 +272,12 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
                 {
                     return false;
                 }
+                if skipped_template_files
+                    .iter()
+                    .any(|tpl| is_daily_template_file(e.path(), tpl))
+                {
+                    return false;
+                }
                 let is_obsidian = e.path().join(".obsidian").is_dir();
                 let project = e.depth() > 0
                     && e.file_type().is_dir()
@@ -218,13 +303,13 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
                     }
                     visited.insert(real, e.depth());
                 }
-                if keep
-                    && e.depth() > 0
-                    && e.file_type().is_dir()
-                    && is_obsidian
-                    && let Some(tpl) = obsidian_templates_dir(e.path())
-                {
-                    skipped_templates.push(tpl);
+                if keep && e.depth() > 0 && e.file_type().is_dir() && is_obsidian {
+                    if let Some(tpl) = obsidian_templates_dir(e.path()) {
+                        skipped_templates.push(tpl);
+                    }
+                    if let Some(tpl) = obsidian_daily_template_file(e.path()) {
+                        skipped_template_files.push(tpl);
+                    }
                 }
                 keep
             })
@@ -807,6 +892,122 @@ mod tests {
         let (items, files) = markdown(&cfg, std::slice::from_ref(&repo));
         assert_eq!((items.len(), files), (1, 1));
         assert_eq!(items[0].repo.as_deref(), Some(repo.as_path()));
+    }
+
+    #[test]
+    fn obsidian_daily_notes_template_outside_templates_folder_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(vault.join("Meta")).unwrap();
+        std::fs::write(
+            vault.join(".obsidian/daily-notes.json"),
+            r#"{"folder":"Daily","template":"Meta/Daily template"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("Meta/Daily template.md"),
+            "# {{date}}\n- [ ] Review the inbox and plan the day\n- [ ] {{title}} follow-up\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("ideas.md"),
+            "- [ ] Ship a lightweight SQLite viewer\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(vault.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("SQLite viewer"));
+    }
+
+    #[test]
+    fn obsidian_daily_notes_template_with_differently_cased_name_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(vault.join("Meta")).unwrap();
+        std::fs::write(
+            vault.join(".obsidian/daily-notes.json"),
+            r#"{"folder":"Daily","template":"meta/daily template"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("Meta/Daily template.md"),
+            "# {{date}}\n- [ ] Review the inbox and plan the day\n- [ ] {{title}} follow-up\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("ideas.md"),
+            "- [ ] Ship a lightweight SQLite viewer\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(vault.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("SQLite viewer"));
+    }
+
+    #[test]
+    fn obsidian_daily_notes_template_in_nested_vault_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Obsidian");
+        let vault = root.join("Work");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        std::fs::create_dir_all(vault.join("Meta")).unwrap();
+        std::fs::write(
+            vault.join(".obsidian/daily-notes.json"),
+            r#"{"folder":"Daily","template":"Meta/Daily template"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("Meta/Daily template.md"),
+            "# {{date}}\n- [ ] {{title}} follow-up\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("ideas.md"),
+            "- [ ] Ship a lightweight SQLite viewer\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(root.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("SQLite viewer"));
+    }
+
+    #[test]
+    fn daily_template_match_does_not_conflate_distinct_files_differing_only_in_case() {
+        let tmp = tempfile::tempdir().unwrap();
+        let template = tmp.path().join("meta/daily template.md");
+        let other = tmp.path().join("Meta/Daily template.md");
+        std::fs::create_dir_all(template.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&template, "template\n").unwrap();
+        std::fs::write(&other, "a real note\n").unwrap();
+        // On a case-insensitive disk both names are the one file, so there is nothing to tell apart.
+        if std::fs::canonicalize(&template).unwrap() != std::fs::canonicalize(&other).unwrap() {
+            assert!(is_daily_template_file(&template, &template));
+            assert!(!is_daily_template_file(&other, &template));
+        }
+    }
+
+    #[test]
+    fn obsidian_daily_template_file_ignores_missing_empty_and_bad_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        std::fs::create_dir_all(vault.join(".obsidian")).unwrap();
+        assert_eq!(obsidian_daily_template_file(&vault), None);
+        for config in [r#"{"template":""}"#, "not json"] {
+            std::fs::write(vault.join(".obsidian/daily-notes.json"), config).unwrap();
+            assert_eq!(obsidian_daily_template_file(&vault), None);
+        }
     }
 
     #[test]
