@@ -157,6 +157,8 @@ const BUILTINS: &[Builtin] = &[
             "--allow-all-tools",
             "--deny-tool",
             "shell(git push)",
+            "--deny-tool",
+            "shell(gh)",
         ],
         limits: &[
             r"(?i)hit the rate limit for this model",
@@ -447,6 +449,13 @@ command = ["/bin/echo"]
         assert!(argv.contains(&"accept-edits".to_string()));
         assert!(argv.contains(&"--sandbox".to_string()));
         assert!(!argv.contains(&"--dangerously-skip-permissions".to_string()));
+        let copilot = agents.iter().find(|a| a.name == "copilot").unwrap();
+        let argv = copilot.argv("hi");
+        assert!(
+            argv.windows(2)
+                .any(|pair| pair == ["--deny-tool", "shell(gh)"]),
+            "copilot argv must deny shell(gh): {argv:?}"
+        );
         let mut grok = agents.iter().find(|a| a.name == "grok").unwrap().clone();
         grok.path = None;
         let prompt = "two words\nnext line";

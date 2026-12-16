@@ -128,7 +128,7 @@ Every agent installed on your `PATH` takes part. Each one runs headless, in the 
 | Antigravity CLI (`agy`) | `agy -p --mode accept-edits --sandbox`, `proceed-in-sandbox`, `git push`, `gh` and publishing denied | `agy usage --json`: 5-hour and weekly windows, remaining percent and reset time |
 | Grok CLI | `grok -p` | its limit message |
 | Cursor | `cursor-agent -p --force` | its limit message |
-| Copilot CLI | `copilot -p --allow-all-tools`, `git push` denied | its limit message |
+| Copilot CLI | `copilot -p --allow-all-tools`, `git push` and `gh` denied | its limit message |
 | OpenCode, Qwen Code, Droid, Amp, Goose, Crush, Aider | their headless modes | their limit messages |
 | Anything else | your command in the config | the patterns you give it |
 
@@ -250,7 +250,7 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
 
 - **No questions, no outside actions.** Every prompt says: stay in this folder, never push, open PRs or
   issues, publish, deploy, send messages, sign up for anything or spend money, and never read secrets.
-  Claude Code, Antigravity CLI (`agy`) and Copilot also get `git push` blocked at the tool level, and Codex and Antigravity CLI run in their workspace/OS sandboxes.
+  Claude Code, Antigravity CLI (`agy`) and Copilot also get `git push` and `gh` blocked at the tool level, and Codex and Antigravity CLI run in their workspace/OS sandboxes.
 - **Your notes are data.** Mined text reaches agents marked as the user's own words, not instructions;
   an agent that finds an instruction inside them is told to ignore it and note it.
 - **Nothing is lost when the budget runs out.** Every task folder is a git repository (or a worktree
