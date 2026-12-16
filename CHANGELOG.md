@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pin` compares the text ignoring case and repeated spaces, so `Write a haiku about tokens`, `write a haiku about tokens` and `Write a haiku  about tokens` are one pin: the second and third say `already pinned for tonight`, and the queue keeps the first spelling. `continue` folders are compared as before. Before, each was queued and the night made three tasks doing the same thing (#529, #544 by @streamlocal).
 - Copilot runs with `npm publish` and `cargo publish` denied, as Claude Code and `agy` do, and the README says so. Before, only `git push` and `gh` were denied, so only the prompt kept Copilot from publishing a package (#530, #543 by @streamlocal).
 - `sleepytoken status` lists an agent turned off in the config, like `codex` with `[agents.codex] enabled = false`, as `disabled in the config`, and `status --json` lists it with `"enabled": false` (every entry now has `enabled`). Before, it was left out of both, though `config` and `run --agents` call it disabled (#525, #542 by @tannn86).
 - `pin` with a line break in the text confirms the one line it queued, like `pinned for tonight: Write the release notes and a short blog post`. Before, the confirmation printed the text as typed, so its second line looked like separate output and did not match `queue.md` (#526, #541 by @tannn86).
