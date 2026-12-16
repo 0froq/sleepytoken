@@ -213,6 +213,28 @@ fn pinning_the_same_text_twice_queues_it_once() {
     );
 }
 
+/// A pin with a line break confirms the single line it queued, not the text as typed (issue #526).
+#[test]
+fn pin_with_a_line_break_confirms_the_queued_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("state");
+    let out = run(
+        &home,
+        &["pin", "Write the release notes\nand a short blog post"],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().count(), 1, "stdout: {stdout}");
+    assert!(
+        stdout.contains("pinned for tonight: Write the release notes and a short blog post"),
+        "stdout: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("queue.md")).unwrap(),
+        "- Write the release notes and a short blog post\n"
+    );
+}
+
 /// A queue written before trailing separators were trimmed has `- continue <folder>/`; pinning the
 /// same folder again must not add a second line.
 #[test]

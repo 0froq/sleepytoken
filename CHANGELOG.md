@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pin` with a line break in the text confirms the one line it queued, like `pinned for tonight: Write the release notes and a short blog post`. Before, the confirmation printed the text as typed, so its second line looked like separate output and did not match `queue.md` (#526, #541 by @tannn86).
 - A Claude reply that mentions the `Claude AI usage limit` by name, like `Added a note about the Claude AI usage limit to the README`, no longer stops Claude for the night: the pattern is now `Claude AI usage limit reached`, the start of the real message. Before, a short reply that named the limit put the task back in the queue (#531, #540 by @tannn86).
 - `run --for` takes a decimal number before the unit: `--for 1.5h` is 90 minutes and `--for 0.5h` is 30, as `90m` and `30m` are. A number with no unit, like `1.5`, and a total of zero are still refused. Before, `1.5h` was refused with `--for takes a duration like 6h, 90m or 1h30m` (#516, #539 by @tannn86).
 - `run` and `config` refuse a `retry_minutes` too large for the clock, like `99999999999999`, with `retry_minutes in config is too large`, before the night starts. Before, the value was accepted and the night panicked with `DateTime + TimeDelta overflowed` the first time an agent hit a limit with no reset time (#524, #538 by @JuanMCanchala).

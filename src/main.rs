@@ -436,7 +436,7 @@ fn real_main(cli: Cli) -> Result<()> {
                 .append(true)
                 .open(&path)?;
             writeln!(f, "- {line}")?;
-            ui::ok(&format!("pinned for tonight: {text}"));
+            ui::ok(&format!("pinned for tonight: {line}"));
             Ok(())
         }
         Cmd::Report { night, json } => {
