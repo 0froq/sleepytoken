@@ -372,12 +372,22 @@ fn format_show_with(
         cfg.save_at_percent.unwrap_or(1.0),
     ));
     if let Some(picker) = &cfg.picker {
-        // A picker that names no agent is passed over at night: the usual order picks instead.
-        let known = agents::all(cfg).iter().any(|a| &a.name == picker);
-        let note = if known {
-            String::new()
+        // A picker that cannot run is passed over at night: the usual order picks instead.
+        // `agents::all` leaves out disabled agents, so check the config first: a picker
+        // turned off is disabled, not unknown. A table that is neither a built-in nor
+        // has a command names no agent at all, even when it says `enabled = false`.
+        let over = cfg.agents.get(picker);
+        let disabled = over.is_some_and(|o| o.enabled == Some(false))
+            && (agents::is_builtin(picker)
+                || over.is_some_and(|o| o.command.as_ref().is_some_and(|cmd| !cmd.is_empty())));
+        let note = if disabled {
+            format!(" {}", ui::amber("(disabled, not used)"))
         } else {
-            format!(" {}", ui::amber("(unknown agent, not used)"))
+            match agents::all(cfg).iter().find(|a| &a.name == picker) {
+                Some(agent) if agent.path.is_some() => String::new(),
+                Some(_) => format!(" {}", ui::amber("(not installed, not used)")),
+                None => format!(" {}", ui::amber("(unknown agent, not used)")),
+            }
         };
         lines.push(format!("  {} {picker}{note}", ui::bold("picker")));
     }
@@ -745,10 +755,30 @@ daily_requests = 0
                 .to_string()
         };
         assert!(line("picker = \"codx\"\n").ends_with("picker codx (unknown agent, not used)"));
-        assert!(line("picker = \"codex\"\n").ends_with("picker codex"));
-        // A custom agent with a command is an agent too.
-        let custom = "picker = \"mine\"\n[agents.mine]\ncommand = [\"mine\", \"{prompt}\"]\n";
-        assert!(line(custom).ends_with("picker mine"), "{}", line(custom));
+        // A picker turned off in the config is disabled, not unknown (#315).
+        let disabled = "picker = \"codex\"\n[agents.codex]\nenabled = false\n";
+        assert!(
+            line(disabled).ends_with("picker codex (disabled, not used)"),
+            "{}",
+            line(disabled)
+        );
+        // A custom agent whose command does not exist is not installed (#315).
+        let missing = "picker = \"mine\"\n[agents.mine]\ncommand = [\"sleepytoken-no-such-command\", \"{prompt}\"]\n";
+        assert!(
+            line(missing).ends_with("picker mine (not installed, not used)"),
+            "{}",
+            line(missing)
+        );
+        // An installed picker gets no note. Point a custom agent at this test binary,
+        // so the check does not depend on which agents the machine has installed.
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let custom =
+            format!("picker = \"mine\"\n[agents.mine]\ncommand = [\"{exe}\", \"{{prompt}}\"]\n");
+        assert!(line(&custom).ends_with("picker mine"), "{}", line(&custom));
     }
 
     #[test]

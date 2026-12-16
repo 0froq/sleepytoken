@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken config` marks a `picker` turned off in the config as `(disabled, not used)` and one that is not installed as `(not installed, not used)`. Before, a disabled picker was called an unknown agent, and a missing one got no note (#315, #437 by @kanalia7355).
 - Notes in the Templater plugin's templates folder, from `templates_folder` in its settings, are skipped, like the core Templates folder, both in the walked vault and in vaults found below it. Before, they were read as ideas, `<% tp.file.title %>` included (#313, #436 by @kanalia7355).
 - `sleepytoken config` marks a `reserve_percent` on an agent that reports no percent left, like `reserve 20% (not used: claude reports no percent left)`. Before, it showed `reserve 20%` though nothing was held back. Codex, `agy`, and Gemini with `daily_requests` show it as before (#317, #434 by @kanalia7355).
 - The template named in a vault's `.obsidian/daily-notes.json` is skipped, also when it sits outside the Templates folder, its name differs in case, or the vault is found below the walked folder. Before, it was read as ideas, `{{title}}` included (#323, #432 by @kanalia7355).
