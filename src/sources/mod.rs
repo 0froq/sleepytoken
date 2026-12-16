@@ -320,13 +320,17 @@ fn without_priority(task: &str) -> &str {
     task
 }
 
-/// `text` without the dates and priority of an Obsidian Tasks task: `📅` due, `⏳` scheduled, `🛫`
-/// start and `➕` created, each with a `YYYY-MM-DD` date, and `🔺 ⏫ 🔼 🔽 ⏬` for priority. They are
-/// metadata the plugin keeps at the end of the line, not part of the idea, and they change each
-/// time the task is rescheduled. Any other emoji, and a sign with no date after it, stay.
+/// `text` without the signs of an Obsidian Tasks task: `📅` due, `⏳` scheduled, `🛫`
+/// start and `➕` created, each with a `YYYY-MM-DD` date; `🔺 ⏫ 🔼 🔽 ⏬` for priority;
+/// `🆔` and `⛔` with the task ids they name; and `🏁 keep` / `🏁 delete` for what to do
+/// once the task is done. They are metadata the plugin keeps at the end of the line, not
+/// part of the idea, and they change each time the task is rescheduled. Any other emoji,
+/// and a sign with no value after it, stay.
 fn without_task_signs(text: &str) -> Cow<'_, str> {
     const DATE_SIGNS: [char; 4] = ['📅', '⏳', '🛫', '➕'];
     const PRIORITY_SIGNS: [char; 5] = ['🔺', '⏫', '🔼', '🔽', '⏬'];
+    const ID_SIGNS: [char; 2] = ['🆔', '⛔'];
+    const DONE_SIGN: char = '🏁';
     // Emoji may carry a variation selector right after them.
     fn after_sign(rest: &str) -> &str {
         rest.strip_prefix('\u{fe0f}').unwrap_or(rest)
@@ -342,7 +346,38 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         });
         (shaped && !rest[10..].starts_with(|c: char| c.is_ascii_digit())).then_some(10)
     }
-    if !text.contains(|c| DATE_SIGNS.contains(&c) || PRIORITY_SIGNS.contains(&c)) {
+    fn id_list_len(rest: &str) -> Option<usize> {
+        fn id_len(id: &str) -> usize {
+            id.bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+                .count()
+        }
+        let mut len = id_len(rest);
+        if len == 0 {
+            return None;
+        }
+        let mut rest = &rest[len..];
+        while let Some(next) = rest.strip_prefix(',').filter(|next| id_len(next) > 0) {
+            len += 1 + id_len(next);
+            rest = &next[id_len(next)..];
+        }
+        Some(len)
+    }
+    fn done_action_len(rest: &str) -> Option<usize> {
+        ["keep", "delete"].iter().find_map(|word| {
+            rest.strip_prefix(word)
+                .filter(|after| {
+                    !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                })
+                .map(|_| word.len())
+        })
+    }
+    if !text.contains(|c| {
+        DATE_SIGNS.contains(&c)
+            || PRIORITY_SIGNS.contains(&c)
+            || ID_SIGNS.contains(&c)
+            || c == DONE_SIGN
+    }) {
         return Cow::Borrowed(text);
     }
     let mut kept = String::with_capacity(text.len());
@@ -355,6 +390,12 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         } else if DATE_SIGNS.contains(&c) {
             let spaced = after_sign(after).trim_start_matches([' ', '\t']);
             date_len(spaced).map(|n| &spaced[n..])
+        } else if ID_SIGNS.contains(&c) {
+            let spaced = after_sign(after).trim_start_matches([' ', '\t']);
+            id_list_len(spaced).map(|n| &spaced[n..])
+        } else if c == DONE_SIGN {
+            let spaced = after_sign(after).trim_start_matches([' ', '\t']);
+            done_action_len(spaced).map(|n| &spaced[n..])
         } else {
             None
         };
@@ -1126,6 +1167,22 @@ mod tests {
             without_task_signs("Write 📅 2026-12-181"),
             "Write 📅 2026-12-181"
         );
+        assert_eq!(
+            without_task_signs("Publish the beta build 🆔 beta1"),
+            "Publish the beta build"
+        );
+        assert_eq!(
+            without_task_signs("Announce the beta on the blog ⛔ beta1"),
+            "Announce the beta on the blog"
+        );
+        assert_eq!(
+            without_task_signs("Email the beta testers ⛔ beta-1,blog_2 🏁 delete"),
+            "Email the beta testers"
+        );
+        assert_eq!(without_task_signs("Tidy the desk 🏁 keep"), "Tidy the desk");
+        // An id or done sign with no value after it stays.
+        assert_eq!(without_task_signs("Write 🆔"), "Write 🆔");
+        assert_eq!(without_task_signs("Write 🏁 later"), "Write 🏁 later");
         // The continuation line of a task is cleaned too.
         let body =
             "- [ ] Write the release notes for the beta\n  see the changelog 📅 2026-12-18 🔼\n";

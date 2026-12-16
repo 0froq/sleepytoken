@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Obsidian Tasks dependency fields, `🆔 beta1` and `⛔ beta1,blog_2`, and `🏁 keep` or `🏁 delete` are dropped from the idea text, like the dates. A sign with no value after it stays. Before, they stayed in the text that is ranked and sent to the picking agent (#311, #450 by @mjmajlesi).
 - Ctrl-C while the night's work is being picked stops the picker, asks no other agent to pick, and puts the pinned tasks back in the queue. Before, the Ctrl-C handler was installed only after the pick, so the picker kept running and the pins taken off the queue were lost (#444, #449 by @lumpen-mya).
 - Logseq graphs in iCloud Drive, in `~/Library/Mobile Documents/iCloud~com~logseq~logseq/Documents`, are read by default, as Obsidian's iCloud vaults are. Before, they were not found unless listed in `sources.markdown` (#337, #441 by @jay23606).
 - An Org checkbox struck through whole, like `- [ ] +Rewrite the scheduler in Go+`, is not an idea, like a struck Markdown item. Before, it was read as an idea. A `+` in normal text, like `C++` or `Go+`, stays (#345, #440 by @jay23606).
