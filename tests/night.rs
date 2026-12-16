@@ -688,3 +688,111 @@ fn a_limit_days_away_names_its_day() {
         .to_string();
     assert!(stdout.contains(&format!("back at {day} ")), "{stdout}");
 }
+
+#[cfg(unix)]
+#[test]
+fn ctrl_c_while_picking_stops_the_picker_and_keeps_the_pins() {
+    let (_tmp, root, config) = setup();
+    let out_dir = root.join("nights");
+    // A picker that takes its time: it records its pid and then sleeps.
+    let slow = root.join("slow.sh");
+    std::fs::write(
+        &slow,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  *\"choosing work\"*) echo $$ > '{pid}'; exec sleep 60 ;;\nesac\n",
+            pid = root.join("picker.pid").display()
+        ),
+    )
+    .unwrap();
+    let other = root.join("other.sh");
+    std::fs::write(
+        &other,
+        format!(
+            "#!/bin/sh\ntouch '{}'\n",
+            root.join("other-started").display()
+        ),
+    )
+    .unwrap();
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text = text.replace("first_pick = 2", "first_pick = 4\npicker = \"slow\"");
+    text = text.replace("max_tasks = 2", "max_tasks = 4");
+    text.push_str(&format!(
+        "[agents.slow]\ncommand = {}\n[agents.other]\ncommand = {}\n",
+        agent_cmd(&slow),
+        agent_cmd(&other)
+    ));
+    std::fs::write(&config, text).unwrap();
+    let pin = sleepytoken(&root, &config)
+        .args(["pin", "write", "a", "haiku", "about", "tokens"])
+        .output()
+        .unwrap();
+    assert!(pin.status.success());
+    // A pin that is also tonight's prompt is dropped as a task, but it still
+    // has to come back if the night stops before any work starts.
+    let pin = sleepytoken(&root, &config)
+        .args(["pin", "tidy", "the", "readme"])
+        .output()
+        .unwrap();
+    assert!(pin.status.success());
+
+    let night = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "tidy the readme",
+            "--for",
+            "3m",
+            "--agents",
+            "slow,other",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid_file = root.join("picker.pid");
+    let waited = std::time::Instant::now();
+    while std::fs::read_to_string(&pid_file).map_or(true, |p| p.trim().is_empty()) {
+        assert!(
+            waited.elapsed() < std::time::Duration::from_secs(30),
+            "the picker never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let picker = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    let sent = Command::new("kill")
+        .args(["-INT", &night.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let out = night.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let alive = Command::new("kill")
+        .args(["-0", &picker])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    if alive {
+        let _ = Command::new("kill").args(["-KILL", &picker]).status();
+    }
+    assert!(!alive, "the picker was left running\n{stdout}");
+    assert!(
+        !root.join("other-started").exists(),
+        "another agent was asked to pick after Ctrl-C\n{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("state/queue.md")).unwrap(),
+        "- write a haiku about tokens\n- tidy the readme\n",
+        "{stdout}"
+    );
+}

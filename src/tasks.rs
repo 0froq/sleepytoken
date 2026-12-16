@@ -541,6 +541,29 @@ pub fn take_queue() -> Vec<String> {
     items
 }
 
+/// Puts `items` back at the top of the queue, ahead of anything pinned since
+/// they were taken. A pin added again in the meantime is kept once, in its
+/// restored place. Leaves the file alone if it cannot be read.
+pub fn restore_queue(items: &[String]) -> std::io::Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let path = queue_path();
+    let queued = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(err),
+    };
+    let mut text: String = items.iter().map(|i| format!("- {i}\n")).collect();
+    for line in queued.split_inclusive('\n') {
+        let item = line.trim().strip_prefix("- ").map(str::trim);
+        if !item.is_some_and(|item| items.iter().any(|restored| restored == item)) {
+            text.push_str(line);
+        }
+    }
+    std::fs::write(&path, text)
+}
+
 fn git_dir(worktree: &Path) -> Option<PathBuf> {
     let out = util::run_capture(
         Command::new("git")

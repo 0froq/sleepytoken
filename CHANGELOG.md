@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ctrl-C while the night's work is being picked stops the picker, asks no other agent to pick, and puts the pinned tasks back in the queue. Before, the Ctrl-C handler was installed only after the pick, so the picker kept running and the pins taken off the queue were lost (#444, #449 by @lumpen-mya).
 - Logseq graphs in iCloud Drive, in `~/Library/Mobile Documents/iCloud~com~logseq~logseq/Documents`, are read by default, as Obsidian's iCloud vaults are. Before, they were not found unless listed in `sources.markdown` (#337, #441 by @jay23606).
 - An Org checkbox struck through whole, like `- [ ] +Rewrite the scheduler in Go+`, is not an idea, like a struck Markdown item. Before, it was read as an idea. A `+` in normal text, like `C++` or `Go+`, stays (#345, #440 by @jay23606).
 - `sleepytoken config` marks `daily_requests` on an agent other than Gemini, like `500 requests/day (not used: only gemini reads it)`. Before, it showed as set on Codex or Claude, though only Gemini reads it (#318, #438 by @kanalia7355).
