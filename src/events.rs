@@ -67,6 +67,15 @@ fn who(agent: &str) -> String {
     ui::bold(&format!("{agent:<8}"))
 }
 
+/// The last line of a night: `good morning` after a night that ran, no greeting after one that found nothing.
+fn closing(kind: &str, msg: &str) -> String {
+    if kind == "empty" {
+        ui::moon(&format!("☾ {msg}"))
+    } else {
+        format!("{} {msg}", ui::moon("☀ good morning"))
+    }
+}
+
 pub fn show(e: &Event) {
     let plain = ui::shown(&e.msg);
     let e = &Event {
@@ -134,10 +143,29 @@ pub fn show(e: &Event) {
             ui::red(&format!("✗ {}", e.msg))
         ),
         "idle" => safe_println!("{at} {} {}", who(&e.agent), ui::dim(&e.msg)),
-        "end" => {
+        "end" | "empty" => {
             safe_println!();
-            safe_println!("{} {}", ui::moon("☀ good morning"), e.msg);
+            safe_println!("{}", closing(&e.kind, &e.msg));
         }
         _ => safe_println!("{at} {}", e.msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_night_that_ran_ends_with_good_morning() {
+        let line = closing("end", "2 done, 0 in progress");
+        assert!(line.contains("good morning"), "{line}");
+        assert!(line.contains("2 done, 0 in progress"), "{line}");
+    }
+
+    #[test]
+    fn an_empty_night_ends_without_good_morning() {
+        let line = closing("empty", "nothing to work on tonight.");
+        assert!(!line.contains("good morning"), "{line}");
+        assert!(line.contains("☾ nothing to work on tonight."), "{line}");
     }
 }

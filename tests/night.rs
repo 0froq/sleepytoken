@@ -277,6 +277,18 @@ fn an_empty_night_has_a_readable_report() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.contains("nothing to work on tonight"), "{stdout}");
+    assert!(!stdout.contains("good morning"), "{stdout}");
+
+    let replay = sleepytoken(&root, &config)
+        .args(["replay", "--seconds", "1"])
+        .output()
+        .unwrap();
+    let replayed = String::from_utf8_lossy(&replay.stdout);
+    assert!(
+        replayed.contains("☾ nothing to work on tonight"),
+        "{replayed}"
+    );
+    assert!(!replayed.contains("good morning"), "{replayed}");
 
     let report = sleepytoken(&root, &config).arg("report").output().unwrap();
     let text = String::from_utf8_lossy(&report.stdout);

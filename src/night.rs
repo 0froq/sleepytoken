@@ -525,7 +525,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     if task_list.is_empty() {
         report::write(&night, &task_list, &states, start, Local::now())?;
         log.emit(
-            "end",
+            "empty",
             "",
             "",
             "nothing to work on tonight. Pin something with `sleepytoken pin \"...\"`.",
