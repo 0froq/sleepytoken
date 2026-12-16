@@ -208,10 +208,53 @@ fn without_status_box(item: &str) -> &str {
     }
 }
 
+/// The first comment opener in `rest` that is not inside inline code, as its byte offset, the
+/// opener and its closing mark. A code span opens with a run of backticks and closes with a run
+/// of the same length on the same line; an unmatched run is literal text, so a comment after it
+/// still opens. In Obsidian, `` `%%` `` is shown as code, not read as a comment (#309).
+fn comment_opener(rest: &str) -> Option<(usize, &'static str, &'static str)> {
+    let bytes = rest.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        // An escaped backtick opens no code span, and an escaped backslash escapes nothing:
+        // only an odd number of backslashes before a backtick leaves it escaped.
+        if bytes[at] == b'\\' && matches!(bytes.get(at + 1), Some(b'`' | b'\\')) {
+            at += 2;
+            continue;
+        }
+        if bytes[at] == b'`' {
+            let width = bytes[at..].iter().take_while(|&&b| b == b'`').count();
+            let mut scan = at + width;
+            let mut closed = None;
+            while scan < bytes.len() {
+                if bytes[scan] == b'`' {
+                    let run = bytes[scan..].iter().take_while(|&&b| b == b'`').count();
+                    if run == width {
+                        closed = Some(scan + run);
+                        break;
+                    }
+                    scan += run;
+                } else {
+                    scan += rest[scan..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            at = closed.unwrap_or(at + width);
+            continue;
+        }
+        for (start, close) in [("%%", "%%"), ("<!--", "-->")] {
+            if rest[at..].starts_with(start) {
+                return Some((at, start, close));
+            }
+        }
+        at += rest[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
 /// The text of `line` outside comments, and the comment still open at its end: Obsidian's
 /// `%% ... %%` and HTML's `<!-- ... -->`, which may span lines. `open` is the closing mark of a
 /// comment left open by an earlier line. Nothing in a comment is shown in the note, so nothing in
-/// it is an idea.
+/// it is an idea. An opener inside inline code opens no comment.
 fn outside_comments(line: &str, mut open: Option<&'static str>) -> (String, Option<&'static str>) {
     let mut out = String::new();
     let mut rest = line;
@@ -224,11 +267,7 @@ fn outside_comments(line: &str, mut open: Option<&'static str>) -> (String, Opti
             open = None;
             continue;
         }
-        let first = [("%%", "%%"), ("<!--", "-->")]
-            .into_iter()
-            .filter_map(|(start, close)| rest.find(start).map(|at| (at, start, close)))
-            .min_by_key(|&(at, ..)| at);
-        let Some((at, start, close)) = first else {
+        let Some((at, start, close)) = comment_opener(rest) else {
             out.push_str(rest);
             return (out, None);
         };
@@ -579,7 +618,7 @@ fn ideas_in_lines(
             if next_depth != depth
                 || next.is_empty()
                 || (depth > 0 && next.starts_with("[!"))
-                || (comments && (next.contains("%%") || next.contains("<!--")))
+                || (comments && comment_opener(next).is_some())
                 || heading_text(next).is_some()
                 || thematic_break(next)
                 || after_list_marker(next).is_some()
@@ -781,6 +820,54 @@ mod tests {
             ]
         );
         assert_eq!(items[3].location, "notes.md:16");
+
+        // A `%%` or `<!--` inside inline code is shown as code, not read as a comment, so it
+        // hides neither the rest of its line nor the lines after it (#309). A comment outside
+        // the backticks on the same line is still hidden.
+        let body = "- [ ] Explain the `%%` comment syntax in the guide\n- [ ] Write the release notes for the beta\n- [ ] Strip `<!--` comments from the export\n- [ ] Build a tiny menu bar token meter\n- [ ] Explain `%%` in the guide %% later %%\n- [ ] Document `` `%%` `` in the guide %% later %%\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Explain the `%%` comment syntax in the guide",
+                "Write the release notes for the beta",
+                "Strip `<!--` comments from the export",
+                "Build a tiny menu bar token meter",
+                "Explain `%%` in the guide",
+                "Document `` `%%` `` in the guide",
+            ]
+        );
+
+        // Two literal backslashes do not escape the backtick after them, so the code span
+        // still opens and the balanced comment after it is removed, not left open over the
+        // next task. The same holds for the HTML marker.
+        let body = "- [ ] Keep \\\\`code` %% hidden `x` %% visible\n- [ ] Write the release notes for the beta\n- [ ] Keep \\\\`code` <!-- hidden `x` --> visible\n- [ ] Build a tiny menu bar token meter\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Keep \\\\`code` visible",
+                "Write the release notes for the beta",
+                "Keep \\\\`code` visible",
+                "Build a tiny menu bar token meter",
+            ]
+        );
+
+        // The same holds on a task's continuation line: a marker inside inline code there
+        // does not drop the continuation, while a real comment still ends it.
+        let body = "- [ ] Document the comment syntax in the guide\nExplain `%%` syntax in detail\n- [ ] Strip the HTML comments from the export\nExplain `<!--` syntax in detail\n- [ ] Write the release notes for the beta\n%% a real comment %%\n";
+        let items = lines_with_ideas(body, "markdown", "plans.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Document the comment syntax in the guide Explain `%%` syntax in detail",
+                "Strip the HTML comments from the export Explain `<!--` syntax in detail",
+                "Write the release notes for the beta",
+            ]
+        );
     }
 
     #[test]

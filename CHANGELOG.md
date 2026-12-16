@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A `%%` or `<!--` inside inline code, like `` `%%` ``, opens no comment. Before, it hid the rest of the note as a comment, so the ideas after it were never read. A comment outside the backticks on the same line is still hidden (#309, #426 by @kanalia7355).
 - An empty `limit_patterns` entry, like `""` or `"  "`, is left out, and `sleepytoken config` marks it `(empty pattern, ignored)`. Before, it matched every reply, so every short reply counted as hitting the usage limit (#326, #425 by @lumpen-mya).
 - Copilot runs with `gh` denied at night, like `git push`, as Claude Code and `agy` are. Before, it could run `gh` and so open issues and pull requests. The README's agents table and Safety section say so (#332, #423 by @kanalia7355).
 - `sleepytoken init` names the path when it cannot write the config, like `writing /tmp/x/locked/config.toml: Permission denied (os error 13)` or `creating /tmp/x/locked/sub: ...`. Before, it said only `Permission denied (os error 13)` (#330, #422 by @kanalia7355).
