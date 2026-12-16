@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Logseq graphs in iCloud Drive, in `~/Library/Mobile Documents/iCloud~com~logseq~logseq/Documents`, are read by default, as Obsidian's iCloud vaults are. Before, they were not found unless listed in `sources.markdown` (#337, #441 by @jay23606).
 - An Org checkbox struck through whole, like `- [ ] +Rewrite the scheduler in Go+`, is not an idea, like a struck Markdown item. Before, it was read as an idea. A `+` in normal text, like `C++` or `Go+`, stays (#345, #440 by @jay23606).
 - `sleepytoken config` marks `daily_requests` on an agent other than Gemini, like `500 requests/day (not used: only gemini reads it)`. Before, it showed as set on Codex or Claude, though only Gemini reads it (#318, #438 by @kanalia7355).
 - `sleepytoken config` marks a `picker` turned off in the config as `(disabled, not used)` and one that is not installed as `(not installed, not used)`. Before, a disabled picker was called an unknown agent, and a missing one got no note (#315, #437 by @kanalia7355).

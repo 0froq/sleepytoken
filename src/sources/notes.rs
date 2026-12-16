@@ -18,6 +18,7 @@ const DEFAULT_DIRS: &[&str] = &[
     "~/Obsidian",
     "~/Documents/Obsidian",
     "~/Library/Mobile Documents/iCloud~md~obsidian/Documents",
+    "~/Library/Mobile Documents/iCloud~com~logseq~logseq/Documents",
     "~/Documents/logseq",
     "~/logseq",
     "~/Library/Application Support/Claude/side-session-notes",
@@ -762,6 +763,15 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!((items.len(), files), (1, 1));
         assert_eq!(items[0].location, format!("{}:1", util::tilde(&page)));
+    }
+
+    #[test]
+    fn default_dirs_include_logseq_icloud_graphs() {
+        let logseq_icloud = "~/Library/Mobile Documents/iCloud~com~logseq~logseq/Documents";
+        assert!(
+            DEFAULT_DIRS.contains(&logseq_icloud),
+            "DEFAULT_DIRS is missing the Logseq iCloud folder {logseq_icloud}"
+        );
     }
 
     #[test]
