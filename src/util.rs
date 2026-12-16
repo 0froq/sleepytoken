@@ -410,7 +410,7 @@ pub fn cut(text: &str, max: usize) -> String {
     out
 }
 
-/// Parses one or more number+unit pairs such as `90m`, `6H`, `1h30m` or `2hours`. A total of zero
+/// Parses one or more number+unit pairs such as `90m`, `6H`, `1h30m`, `1.5h` or `2hours`. A total of zero
 /// (`0m`, `0h0m`) is `None`: no night is that short.
 pub fn parse_duration(text: &str) -> Option<Duration> {
     let mut rest = text.trim();
@@ -421,18 +421,38 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
     while !rest.is_empty() {
         let (num, tail) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit())?);
         let n: u64 = num.parse().ok()?;
+        // An optional fraction (`1.5h`), kept as an integer so the maths stays exact.
+        let (frac, tail) = match tail.strip_prefix('.') {
+            Some(after) => {
+                let end = after
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(after.len());
+                if end == 0 {
+                    return None;
+                }
+                after.split_at(end)
+            }
+            None => ("", tail),
+        };
         let tail = tail.trim_start();
         let end = tail
             .find(|c: char| !c.is_ascii_alphabetic())
             .unwrap_or(tail.len());
         let (unit, tail) = tail.split_at(end);
-        let secs = match unit.to_ascii_lowercase().as_str() {
-            "s" | "sec" | "secs" | "second" | "seconds" => n,
-            "m" | "min" | "mins" | "minute" | "minutes" => n.checked_mul(60)?,
-            "h" | "hr" | "hrs" | "hour" | "hours" => n.checked_mul(3600)?,
-            "d" | "day" | "days" => n.checked_mul(86_400)?,
+        let per_unit: u64 = match unit.to_ascii_lowercase().as_str() {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            "d" | "day" | "days" => 86_400,
             _ => return None,
         };
+        let mut secs = n.checked_mul(per_unit)?;
+        // Digits past the ninth cannot move a whole second, so they are dropped.
+        let frac = &frac[..frac.len().min(9)];
+        if !frac.is_empty() {
+            let f: u64 = frac.parse().ok()?;
+            secs = secs.checked_add(f * per_unit / 10u64.pow(frac.len() as u32))?;
+        }
         total = total.checked_add(secs)?;
         rest = tail.trim_start();
     }
@@ -722,6 +742,14 @@ mod tests {
         assert_eq!(parse_duration("1d6h"), Some(Duration::from_secs(108_000)));
         assert_eq!(parse_duration("90 m"), Some(Duration::from_secs(5400)));
         assert_eq!(parse_duration("1h 30m"), Some(Duration::from_secs(5400)));
+        assert_eq!(parse_duration("1.5h"), Some(Duration::from_secs(5400)));
+        assert_eq!(parse_duration("0.5h"), Some(Duration::from_secs(1800)));
+        assert_eq!(parse_duration("2.25h"), Some(Duration::from_secs(8100)));
+        assert_eq!(parse_duration("1h0.5m"), Some(Duration::from_secs(3630)));
+        assert_eq!(parse_duration("1.5"), None);
+        assert_eq!(parse_duration("1.h"), None);
+        assert_eq!(parse_duration(".5h"), None);
+        assert_eq!(parse_duration("0.0h"), None);
         assert_eq!(parse_duration("90"), None);
         assert_eq!(parse_duration("1h30x"), None);
         assert_eq!(parse_duration(""), None);
