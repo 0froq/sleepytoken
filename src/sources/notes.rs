@@ -74,6 +74,16 @@ fn note_dirs(cfg: &Config) -> Vec<PathBuf> {
     dirs
 }
 
+/// Single Markdown files listed by name in `sources.markdown`, as `sources.org` takes them.
+fn note_files(cfg: &Config) -> Vec<PathBuf> {
+    cfg.sources
+        .markdown
+        .iter()
+        .map(|d| util::expand(d))
+        .filter(|p| p.is_file() && is_markdown(p))
+        .collect()
+}
+
 fn obsidian_vault_dirs(registry: &Path) -> Vec<PathBuf> {
     if !registry.is_file() {
         return Vec::new();
@@ -167,6 +177,11 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             }
         }
     }
+    for file in note_files(cfg) {
+        if util::modified_within(&file, max_age) {
+            files.push((file, None));
+        }
+    }
     for repo in repos {
         // List the folder and compare names without regard to case, so `todo.md` is read on any
         // disk, under the name it has there (#208).
@@ -185,7 +200,26 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
         }
     }
     files.sort();
-    files.dedup_by(|a, b| a.0 == b.0);
+    // A file listed by name and also found in a listed folder is read once. When one of the
+    // entries carries its repo, the surviving entry keeps it, so the file's tasks keep their
+    // repo whichever spelling was found first.
+    let mut seen: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    let mut deduped: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    for (path, repo) in files {
+        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        match seen.get(&key) {
+            Some(&at) => {
+                if deduped[at].1.is_none() {
+                    deduped[at].1 = repo;
+                }
+            }
+            None => {
+                seen.insert(key, deduped.len());
+                deduped.push((path, repo));
+            }
+        }
+    }
+    let files = deduped;
     let mut items = Vec::new();
     for (path, repo) in &files {
         let Some(body) = util::read_text(path, 2 * 1024 * 1024) else {
@@ -605,6 +639,30 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!(files, 3);
         assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn a_single_markdown_file_listed_in_sources_is_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plans = tmp.path().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        let todo = plans.join("TODO.md");
+        std::fs::write(&todo, "- [ ] Write the release notes for the beta\n").unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            todo.display().to_string()
+        ))
+        .unwrap();
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("release notes"));
+        assert_eq!(items[0].location, format!("{}:1", util::tilde(&todo)));
+
+        // Listed by name and also found in its repo, the file is still read once, and its
+        // tasks keep the repo.
+        let (items, files) = markdown(&cfg, std::slice::from_ref(&plans));
+        assert_eq!((items.len(), files), (1, 1));
+        assert_eq!(items[0].repo.as_deref(), Some(plans.as_path()));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A single Markdown file listed in `sources.markdown`, like `~/plans/TODO.md`, is read as one note, as a file in `sources.org` is. Before, only folders were read, so it gave no idea, though `sleepytoken config` showed it as found. A file also found in a folder or repository is read once (#320, #428 by @kanalia7355).
 - Claude's memory files are read from `$CLAUDE_CONFIG_DIR/projects` when `CLAUDE_CONFIG_DIR` is set, as its sessions are. Before, only `~/.claude/projects` was looked in, so with Claude's folder moved its memory files were never read (#322, #427 by @kanalia7355).
 - A `%%` or `<!--` inside inline code, like `` `%%` ``, opens no comment. Before, it hid the rest of the note as a comment, so the ideas after it were never read. A comment outside the backticks on the same line is still hidden (#309, #426 by @kanalia7355).
 - An empty `limit_patterns` entry, like `""` or `"  "`, is left out, and `sleepytoken config` marks it `(empty pattern, ignored)`. Before, it matched every reply, so every short reply counted as hitting the usage limit (#326, #425 by @lumpen-mya).
