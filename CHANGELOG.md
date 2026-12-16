@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken init` names the path when it cannot write the config, like `writing /tmp/x/locked/config.toml: Permission denied (os error 13)` or `creating /tmp/x/locked/sub: ...`. Before, it said only `Permission denied (os error 13)` (#330, #422 by @kanalia7355).
 - Ideas under a Logseq heading block, like `- ## Ideas` with the ideas indented under it, are read, with `(under "Ideas")`. Before, the heading was a list item, so it set no heading and the ideas under it were never read. A tag like `- #work` does not set the heading (#334, #420 by @kanalia7355).
 - The Org source skips Logseq's internal `logseq` folder, the one with `config.edn`, as the Markdown source does, so the backups in `logseq/bak` and `logseq/version-files` are not read. Before, a task on an `.org` page counted twice. A graph folder that is itself named `logseq` is still read (#342, #419 by @kanalia7355).
 - A bare `#` comment line and `: ` fixed-width lines under an Org task are no longer glued onto it. Before, `TODO: Answer the mail from the bank about the card` also carried the comment and a `: curl ...` line. Drawer lines like `:END:` are read as before (#348, #417 by @kanalia7355).
