@@ -174,6 +174,9 @@ fn agent_end_state(a: &AgentState, end: DateTime<Local>) -> String {
     }
 }
 
+/// What `## Work` says when the night picked nothing, so the report is not a bare heading.
+const NOTHING_PICKED: &str = "\nNothing was picked tonight. Pin something with `sleepytoken pin \"...\"` or add ideas to your notes.\n";
+
 pub fn write(
     night: &Path,
     tasks: &[Task],
@@ -246,6 +249,9 @@ pub fn write(
         ));
     }
     s.push_str("\n## Work\n");
+    if tasks.is_empty() {
+        s.push_str(NOTHING_PICKED);
+    }
     for (n, t) in tasks.iter().enumerate() {
         s.push_str(&format!(
             "\n### {}. {} ({})\n\n",
@@ -667,6 +673,20 @@ mod tests {
         let found = guesses(grill);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].0.as_deref(), Some("Which stack?"));
+    }
+
+    #[test]
+    fn a_night_with_no_tasks_says_so_under_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = Local::now();
+        write(dir.path(), &[], &[agent_state("solo", 0, 0)], now, now).unwrap();
+        let report = std::fs::read_to_string(dir.path().join("REPORT.md")).unwrap();
+        assert!(
+            report.ends_with(
+                "\n## Work\n\nNothing was picked tonight. Pin something with `sleepytoken pin \"...\"` or add ideas to your notes.\n"
+            ),
+            "{report}"
+        );
     }
 
     #[test]

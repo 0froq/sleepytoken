@@ -289,6 +289,10 @@ fn an_empty_night_has_a_readable_report() {
     assert!(text.contains("0 limits hit"), "{text}");
     assert!(text.contains("0 done, 0 in progress"), "{text}");
     assert!(text.contains("| steady | 0 | 0 | 0 |"), "{text}");
+    assert!(
+        text.contains("## Work\n\nNothing was picked tonight. Pin something with `sleepytoken pin"),
+        "{text}"
+    );
 }
 
 #[test]
