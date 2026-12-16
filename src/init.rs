@@ -338,9 +338,7 @@ fn format_show_with(
     if cfg.run_minutes == Some(0) {
         bail!("run_minutes in config must be at least 1");
     }
-    if cfg.retry_minutes == Some(0) {
-        bail!("retry_minutes in config must be at least 1");
-    }
+    cfg.check_retry_minutes()?;
     cfg.check_reserves()?;
 
     let path = default_config_path(explicit);

@@ -119,6 +119,29 @@ impl Config {
         Ok(())
     }
 
+    /// `retry_minutes = 0` would ask a limited agent again at once, all night. A value the clock
+    /// cannot add to now (even a year on) would panic in the night when it waits that long.
+    pub fn check_retry_minutes(&self) -> Result<()> {
+        let Some(m) = self.retry_minutes else {
+            return Ok(());
+        };
+        if m == 0 {
+            anyhow::bail!("retry_minutes in config must be at least 1");
+        }
+        let fits = i64::try_from(m)
+            .ok()
+            .and_then(chrono::Duration::try_minutes)
+            .and_then(|d| {
+                chrono::Local::now()
+                    .checked_add_signed(chrono::Duration::days(366))?
+                    .checked_add_signed(d)
+            });
+        if fits.is_none() {
+            anyhow::bail!("retry_minutes in config is too large");
+        }
+        Ok(())
+    }
+
     pub fn source_on(&self, name: &str) -> bool {
         if self.sources.skip.iter().any(|s| s == name) {
             return false;

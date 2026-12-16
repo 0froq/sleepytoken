@@ -61,3 +61,32 @@ fn zero_retry_minutes_in_the_config_is_rejected_before_the_night() {
         "{stderr}"
     );
 }
+
+fn retry_minutes_too_large(args: &[&str]) {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "retry_minutes = 99999999999999\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .args(["--config", config.to_str().unwrap()])
+        .args(args)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("retry_minutes in config is too large"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
+#[test]
+fn huge_retry_minutes_in_the_config_is_rejected_before_the_night() {
+    retry_minutes_too_large(&["run", "--dry-run", "--for", "1h"]);
+}
+
+#[test]
+fn huge_retry_minutes_in_the_config_is_refused_by_config() {
+    retry_minutes_too_large(&["config"]);
+}
