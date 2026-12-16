@@ -299,14 +299,27 @@ fn link_re() -> &'static Regex {
     })
 }
 
-/// Org links read as their description, or their target when there is none.
+/// An Org footnote reference `[fn:NAME]` (letters, digits, `-` and `_`), with the
+/// spaces before it, so removing it leaves no double space or space before punctuation.
+fn footnote_ref_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\s*\[fn:[A-Za-z0-9_-]+\]").expect("footnote regex"))
+}
+
+/// A footnote definition starts a line with `[fn:NAME]`.
+fn footnote_def_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"^\[fn:[A-Za-z0-9_-]+\]").expect("footnote regex"))
+}
+
+/// Org links read as their description, or their target when there is none, and
+/// footnote references are dropped.
 fn plain(text: &str) -> String {
-    link_re()
-        .replace_all(text, |c: &regex::Captures| match c.get(2) {
-            Some(desc) => desc.as_str().to_string(),
-            None => c[1].replace("\\[", "[").replace("\\]", "]"),
-        })
-        .into_owned()
+    let text = link_re().replace_all(text, |c: &regex::Captures| match c.get(2) {
+        Some(desc) => desc.as_str().to_string(),
+        None => c[1].replace("\\[", "[").replace("\\]", "]"),
+    });
+    footnote_ref_re().replace_all(&text, "").into_owned()
 }
 
 /// The newest past date stamped on these lines. Property and logbook drawers count:
@@ -478,6 +491,7 @@ fn prose<'a>(body: &[&'a str]) -> Vec<&'a str> {
             || line.starts_with(": ")
             || is_planning(line)
             || is_table_rule(line)
+            || footnote_def_re().is_match(raw)
         {
             continue;
         }
@@ -1111,6 +1125,25 @@ Pro covers teams up to five people, with a trial of seven days.
                 "TODO: Plan the onboarding flow for new teams :work:",
                 "TODO: Rewrite the [draft] migration guide from the notes",
                 "(under \"Rewrite the [draft] migration guide from the notes\") TODO: Child task of a heading",
+            ]
+        );
+    }
+
+    #[test]
+    fn footnote_references_and_definitions_leave_the_text() {
+        let body = "* Ideas
+- [ ] Add a weekly digest of finished tasks[fn:1]
+* TODO Move the sync service to the new host[fn:host]
+
+[fn:1] Only for tasks finished at night.
+* TODO Tidy the [fn:a-b_2] docs [fn:c] before release [fn:d].
+";
+        assert_eq!(
+            texts(body),
+            [
+                "(under \"Ideas\") Add a weekly digest of finished tasks",
+                "TODO: Move the sync service to the new host",
+                "TODO: Tidy the docs before release."
             ]
         );
     }
