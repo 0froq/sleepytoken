@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An SSH remote like `git@github.com:acme/site.git` or `git@gitlab.com:group/app.git` in an idea is kept. Before, `git@github.com` was taken for an email address, so the idea read `[redacted]:acme/site.git` and lost which remote it meant. Addresses like `team@example.com` are still hidden (#347, #411 by @slvs26).
 - An agent's reply about a team running out of credits or an editor running out of tokens no longer stops the agent. Account messages such as `You're out of credits` and `You've run out of tokens` still count as limits (#372).
 - The value of an `Authorization: Basic ...` header, in any case, is hidden, like `Bearer`: `Authorization: Basic [redacted]`. Before, the encoded user name and password stayed in the idea. Words like `Basic authentication` are left alone (#346, #395 by @jay23606).
 - README: the example night shows the start line `run` prints today, `23:41 → 07:30 (7h 49m) · 90m/run · max 6 tasks · results in ... · Ctrl-C stops and still writes the report`, and the time left on the `▸ grilling` line. Before, it showed `until Wed 07:30 · results in ...` and `▸ grilling grok-adapter` (#369, #396 by @nk2271223-mech).
