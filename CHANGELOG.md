@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A request in aider's `.aider.chat.history.md` is dated by the `# aider chat started at 2026-06-02 09:14:51` line of its session, read as local time, so a request from June keeps its June date and is not ranked as a fresh idea. Before, every request in the file got the file's modified time, which is the time of the last session. A request above the first such line, as when only the end of a long file is read, still gets the file's modified time (#355, #412 by @Barathkumar-17).
 - An SSH remote like `git@github.com:acme/site.git` or `git@gitlab.com:group/app.git` in an idea is kept. Before, `git@github.com` was taken for an email address, so the idea read `[redacted]:acme/site.git` and lost which remote it meant. Addresses like `team@example.com` are still hidden (#347, #411 by @slvs26).
 - An agent's reply about a team running out of credits or an editor running out of tokens no longer stops the agent. Account messages such as `You're out of credits` and `You've run out of tokens` still count as limits (#372).
 - The value of an `Authorization: Basic ...` header, in any case, is hidden, like `Bearer`: `Authorization: Basic [redacted]`. Before, the encoded user name and password stayed in the idea. Words like `Basic authentication` are left alone (#346, #395 by @jay23606).
