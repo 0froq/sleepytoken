@@ -79,7 +79,9 @@ pub fn redact(text: &str) -> String {
     static R: OnceLock<Vec<Regex>> = OnceLock::new();
     let patterns = R.get_or_init(|| {
         [
-            r"sk-[A-Za-z0-9_\-]{16,}",
+            // Not after a letter or digit (`risk-`, `desk-`); the character before is kept
+            // through `${1}` below, since the regex crate has no lookbehind.
+            r"(^|[^A-Za-z0-9])sk-[A-Za-z0-9_\-]{16,}",
             r"(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}",
             r"xox[abprs]-[A-Za-z0-9\-]{10,}",
             // AWS access keys: long-term (AKIA) and temporary STS (ASIA).
@@ -124,7 +126,8 @@ pub fn redact(text: &str) -> String {
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     for re in patterns {
-        out = re.replace_all(&out, "[redacted]").into_owned();
+        // Only the `sk-` pattern has a group; for the others `${1}` is empty.
+        out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     // An email address. `logo@2x.png` is an image at twice the size, not an address: what
     // follows the `@` is a scale like `2x` or `1.5x`, then an image extension. `me@2x.io` is
@@ -479,6 +482,8 @@ mod tests {
             "Refactor src/components/dashboard/RevenueChartWidget.tsx to hooks",
             "rename docs/this-is-a-very-long-kebab-case-file-name.md",
             "split handle_incoming_webhook_delivery_and_retry_queue into two",
+            "Add a risk-assessment-checklist page to the onboarding docs",
+            "Book the desk-reservation-system demo with the office team",
         ] {
             assert_eq!(redact(text), text);
         }
@@ -488,6 +493,13 @@ mod tests {
         ] {
             assert_eq!(redact(&format!("x {secret} y")), "x [redacted] y");
         }
+        // A key right after non-ASCII text is still a key.
+        assert_eq!(
+            redact("使用sk-a1b2c3d4e5f6g7h8 for testing"),
+            "使用[redacted] for testing"
+        );
+        // And right after `_`, which `\b` treats as a word character.
+        assert_eq!(redact("x _sk-abcdefghijklmnopqrstuv_ y"), "x _[redacted] y");
     }
 
     #[test]
