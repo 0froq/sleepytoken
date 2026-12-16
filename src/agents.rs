@@ -374,7 +374,68 @@ fn apply(agent: &mut Agent, over: &AgentOverride) {
     }
 }
 
+/// How the agents that can be held back from writing files, running commands and the web run
+/// when they pick the night's work. The picker only reads the ranked ideas and replies with a
+/// JSON list, and some of those ideas are the text of GitHub issues anyone can write. An agent
+/// not listed here picks with its own `command`.
+const PICKERS: &[(&str, &[&str])] = &[
+    (
+        "claude",
+        &[
+            "claude",
+            "-p",
+            "{prompt}",
+            "--permission-mode",
+            "default",
+            "--strict-mcp-config",
+            "--disallowedTools",
+            "Bash",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "WebFetch",
+            "WebSearch",
+        ],
+    ),
+    (
+        "codex",
+        &[
+            "codex",
+            "exec",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "{prompt}",
+        ],
+    ),
+    (
+        "gemini",
+        &["gemini", "--approval-mode", "default", "{prompt}"],
+    ),
+    ("qwen", &["qwen", "{prompt}"]),
+];
+
 impl Agent {
+    /// The agent as it runs to pick work: a built-in agent that runs its own command picks with
+    /// the restricted one in `PICKERS`. A command from the config is used as it is, since only
+    /// its owner knows what it allows.
+    pub fn picking(&self) -> Agent {
+        let mut agent = self.clone();
+        let own = BUILTINS
+            .iter()
+            .find(|b| b.name == self.name)
+            .is_some_and(|b| {
+                b.command
+                    .iter()
+                    .copied()
+                    .eq(self.command.iter().map(String::as_str))
+            });
+        if own && let Some((_, cmd)) = PICKERS.iter().find(|(name, _)| *name == self.name) {
+            agent.command = cmd.iter().map(|s| s.to_string()).collect();
+        }
+        agent
+    }
+
     pub fn argv(&self, prompt: &str) -> Vec<String> {
         let mut out: Vec<String> = self
             .command
@@ -490,6 +551,46 @@ command = ["/bin/echo"]
         grok.path = None;
         let prompt = "two words\nnext line";
         assert_eq!(grok.argv(prompt), ["grok", "-p", prompt]);
+    }
+
+    #[test]
+    fn the_picker_runs_without_tools_that_write_or_run_commands() {
+        let agents = all(&Config::default());
+        let argv = |name: &str| {
+            let mut agent = agents.iter().find(|a| a.name == name).unwrap().picking();
+            agent.path = None;
+            agent.argv("pick")
+        };
+        let claude = argv("claude");
+        assert_eq!(&claude[..3], ["claude", "-p", "pick"]);
+        assert!(!claude.contains(&"--allowedTools".to_string()));
+        assert!(!claude.contains(&"acceptEdits".to_string()));
+        // No MCP server from the user's own config, whose tools the deny list does not name.
+        assert!(claude.contains(&"--strict-mcp-config".to_string()));
+        let denied = claude
+            .iter()
+            .position(|a| a == "--disallowedTools")
+            .unwrap();
+        for tool in ["Bash", "Edit", "Write", "WebFetch", "WebSearch"] {
+            assert!(claude[denied..].contains(&tool.to_string()), "{tool}");
+        }
+        let codex = argv("codex");
+        assert!(codex.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+        assert!(!codex.iter().any(|a| a.contains("network_access")));
+        assert!(!argv("gemini").contains(&"yolo".to_string()));
+        assert!(!argv("qwen").contains(&"--yolo".to_string()));
+        // An agent with no restricted mode picks with its own command.
+        let grok = agents.iter().find(|a| a.name == "grok").unwrap();
+        assert_eq!(grok.picking().command, grok.command);
+    }
+
+    #[test]
+    fn a_command_from_the_config_also_picks() {
+        let cfg: Config =
+            toml::from_str("[agents.claude]\ncommand = [\"my-claude\", \"{prompt}\"]\n").unwrap();
+        let agents = all(&cfg);
+        let claude = agents.iter().find(|a| a.name == "claude").unwrap();
+        assert_eq!(claude.picking().command, ["my-claude", "{prompt}"]);
     }
 
     #[test]

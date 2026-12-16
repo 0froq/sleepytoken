@@ -577,9 +577,15 @@ fn pick(
     let log = dir.join(format!("{:02}-{}.log", n + 1, agent.name));
     let deadline = (Local::now() + chrono::Duration::minutes(20)).min(wake);
     let matcher = Matcher::new(&agent.limit_patterns);
-    match runner::invoke(agent, &matcher, &prompt, &dir, &log, deadline, &mut || {
-        TickAction::Continue
-    }) {
+    match runner::invoke(
+        &agent.picking(),
+        &matcher,
+        &prompt,
+        &dir,
+        &log,
+        deadline,
+        &mut || TickAction::Continue,
+    ) {
         Outcome::Ok => {
             let text = std::fs::read_to_string(&log).unwrap_or_default();
             let picks = tasks::parse_picks(&text);

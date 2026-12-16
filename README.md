@@ -265,6 +265,12 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
     block at all; sleepytoken passes no deny list or sandbox to them.
 - **Your notes are data.** Mined text reaches agents marked as the user's own words, not instructions;
   an agent that finds an instruction inside them is told to ignore it and note it.
+- **The picker only reads.** Choosing the night's work needs no tools, and some ideas are the text of
+  GitHub issues other people can write. So Claude Code picks with no MCP servers and `Bash`, `Edit`, `Write`, `WebFetch` and
+  `WebSearch` denied, Codex with its `read-only` sandbox (no network), and Gemini CLI and Qwen Code without
+  their yolo mode, so their shell and file tools wait for an approval nobody is awake to give. Any other agent, and any agent given its own
+  `command` in the config, picks with the command it builds with, so with full access, and an MCP server you set up for Codex,
+  Gemini CLI or Qwen Code is still there when it picks.
 - **Nothing is lost when the budget runs out.** Every task folder is a git repository (or a worktree
   branch of yours), and sleepytoken commits a checkpoint after every agent run, every 15 minutes
   during a long one, and as soon as Codex or Antigravity CLI reports 1% left. When an agent stops (its limit, an error,
