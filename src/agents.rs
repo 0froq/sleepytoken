@@ -277,6 +277,18 @@ pub(crate) fn moved_home(dir: &str, env: impl Fn(&str) -> Option<String>) -> Str
 }
 
 pub fn all(cfg: &Config) -> Vec<Agent> {
+    let mut out = with_disabled(cfg);
+    out.retain(|a| !is_disabled(cfg, &a.name));
+    out
+}
+
+/// Whether the config turns this agent off with `enabled = false`.
+pub fn is_disabled(cfg: &Config, name: &str) -> bool {
+    cfg.agents.get(name).and_then(|o| o.enabled) == Some(false)
+}
+
+/// Every known agent, including the ones turned off in the config, for `status` to list.
+pub fn with_disabled(cfg: &Config) -> Vec<Agent> {
     let mut out: Vec<Agent> = BUILTINS
         .iter()
         .map(|b| Agent {
@@ -319,7 +331,6 @@ pub fn all(cfg: &Config) -> Vec<Agent> {
             }
         }
     }
-    out.retain(|a| cfg.agents.get(&a.name).and_then(|o| o.enabled) != Some(false));
     for agent in &mut out {
         agent.path = agent.command.first().and_then(|bin| command_path(bin));
     }

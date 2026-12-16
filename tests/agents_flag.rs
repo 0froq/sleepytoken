@@ -142,6 +142,48 @@ fn an_agent_turned_off_in_the_config_is_not_reported_as_unknown() {
     assert!(!stderr.contains("unknown agent"), "{stderr}");
 }
 
+#[test]
+fn status_lists_an_agent_turned_off_in_the_config() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("config.toml"),
+        "[agents.codex]\nenabled = false\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+            .env("SLEEPYTOKEN_HOME", root.path())
+            .env("HOME", root.path())
+            .env("PATH", root.path())
+            .env("NO_COLOR", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let text = run(&["status"]);
+    let line = text.lines().find(|l| l.contains("codex")).expect(&text);
+    assert!(line.contains("disabled in the config"), "{text}");
+
+    let json: serde_json::Value = serde_json::from_str(&run(&["status", "--json"])).unwrap();
+    let codex = json["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "codex")
+        .expect("codex is listed");
+    assert_eq!(codex["enabled"], false);
+    let claude = json["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "claude")
+        .unwrap();
+    assert_eq!(claude["enabled"], true);
+}
+
 /// A space after a comma, or a trailing comma, does not make a name unknown: `--agents claude, codex`
 /// is read like `--agents claude,codex`.
 #[test]

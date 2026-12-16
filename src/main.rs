@@ -366,11 +366,21 @@ fn real_main(cli: Cli) -> Result<()> {
         }
         Cmd::Status { json } => {
             if json {
-                let agents: Vec<serde_json::Value> = agents::all(&cfg)
+                let agents: Vec<serde_json::Value> = agents::with_disabled(&cfg)
                     .iter()
                     .map(|agent| {
-                        let usage = agent.path.as_ref().map(|_| usage::read(agent));
-                        agent_status_json(&agent.name, agent.path.is_some(), usage.as_ref())
+                        let enabled = !agents::is_disabled(&cfg, &agent.name);
+                        let usage = agent
+                            .path
+                            .as_ref()
+                            .filter(|_| enabled)
+                            .map(|_| usage::read(agent));
+                        agent_status_json(
+                            &agent.name,
+                            agent.path.is_some(),
+                            enabled,
+                            usage.as_ref(),
+                        )
                     })
                     .collect();
                 let queued = std::fs::read_to_string(night::queue_path()).unwrap_or_default();
@@ -385,7 +395,15 @@ fn real_main(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             ui::banner(env!("CARGO_PKG_VERSION"));
-            for agent in agents::all(&cfg) {
+            for agent in agents::with_disabled(&cfg) {
+                if agents::is_disabled(&cfg, &agent.name) {
+                    ui::safe_println!(
+                        "  {} {}",
+                        ui::dim(&format!("{:<8}", agent.name)),
+                        ui::dim("disabled in the config")
+                    );
+                    continue;
+                }
                 if agent.path.is_none() {
                     ui::safe_println!(
                         "  {} {}",
@@ -486,11 +504,13 @@ fn real_main(cli: Cli) -> Result<()> {
 fn agent_status_json(
     name: &str,
     installed: bool,
+    enabled: bool,
     usage: Option<&usage::Usage>,
 ) -> serde_json::Value {
     serde_json::json!({
         "name": name,
         "installed": installed,
+        "enabled": enabled,
         "left_percent": usage.and_then(|u| u.left_percent),
         "weekly_left_percent": usage.and_then(|u| u.weekly_left_percent),
         "resets_at": usage.and_then(|u| u.resets_at).map(|t| t.to_rfc3339()),
@@ -544,13 +564,13 @@ mod tests {
             note: Some("resets soon".into()),
             ..Default::default()
         };
-        let agent = agent_status_json("claude", true, Some(&usage));
+        let agent = agent_status_json("claude", true, true, Some(&usage));
         assert_eq!(agent["name"], "claude");
         assert_eq!(agent["installed"], true);
         assert_eq!(agent["left_percent"], 42.0);
         assert_eq!(agent["weekly_left_percent"], serde_json::Value::Null);
         assert_eq!(agent["note"], "resets soon");
-        let missing = agent_status_json("gemini", false, None);
+        let missing = agent_status_json("gemini", false, true, None);
         assert_eq!(missing["installed"], false);
         assert_eq!(missing["left_percent"], serde_json::Value::Null);
 
