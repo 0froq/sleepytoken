@@ -786,6 +786,17 @@ pub fn plain_lines_with_ideas(
     ideas_in_lines(body, source, location, when, repo, false, false)
 }
 
+/// Whether a quoted line opens an Obsidian `[!todo]` callout: any case, and folded `-` or `+`.
+fn is_todo_callout(line: &str) -> bool {
+    line.strip_prefix("[!")
+        .and_then(|rest| rest.split_once(']'))
+        .is_some_and(|(kind, _)| {
+            kind.strip_suffix(['-', '+'])
+                .unwrap_or(kind)
+                .eq_ignore_ascii_case("todo")
+        })
+}
+
 fn ideas_in_lines(
     body: &str,
     source: &str,
@@ -804,6 +815,8 @@ fn ideas_in_lines(
     let mut open_org_block: Option<(usize, String)> = None;
     let mut open_comment = None;
     let mut skip_next = false;
+    // The depth of the Obsidian `[!todo]` callout the line is in: its plain list items are ideas.
+    let mut todo_callout: Option<usize> = None;
     let mut front_matter = lines.first().is_some_and(|l| l.trim() == "---")
         && lines.iter().skip(1).any(|l| l.trim() == "---");
     for (i, raw) in lines.iter().enumerate() {
@@ -820,6 +833,10 @@ fn ideas_in_lines(
             continue;
         }
         let (depth, quoted) = blockquote(raw.trim());
+        // A callout ends at the first line that is not quoted.
+        if depth == 0 {
+            todo_callout = None;
+        }
         let fence = code_fence(quoted);
         // A quoted fence ends with its quote. Deeper quote marks inside it are literal.
         if let Some((open_depth, open)) = &open_fence
@@ -879,6 +896,9 @@ fn ideas_in_lines(
         }
         if line.is_empty() {
             continue;
+        }
+        if depth > 0 && line.starts_with("[!") {
+            todo_callout = is_todo_callout(line).then_some(depth);
         }
         // A heading inside a quote must not change the surrounding note's heading.
         if depth == 0
@@ -945,7 +965,12 @@ fn ideas_in_lines(
             Some(rest) if rest.len() >= 8 => 3.0,
             Some(_) => 0.0,
             None if ideas::starts_like_idea(line) => 2.5,
-            None if list_item && ideas::idea_heading(&heading) && line.len() >= 12 => 2.5,
+            None if list_item
+                && (ideas::idea_heading(&heading) || todo_callout == Some(depth))
+                && line.len() >= 12 =>
+            {
+                2.5
+            }
             None => 0.0,
         };
         if weight < 1.0 {
@@ -1051,6 +1076,47 @@ mod tests {
         assert_eq!(items[0].text, "Add a weekly digest of finished tasks");
         assert_eq!(items[0].location, "callout.md:2");
         assert_eq!(items[1].text, "Idea: a tiny menu bar token meter");
+
+        // Plain list items in a `[!todo]` callout read like items under an ideas heading, in any
+        // case and folded or not. The note's heading is the same after the callout, and other
+        // callouts are read as before.
+        let body = "## Notes\n> [!todo] This week\n> - write the import script for old notes\n> - port my blog to a static site generator\n\n- a plain item outside of any callout\n";
+        let items = lines_with_ideas(body, "markdown", "week.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Notes\") write the import script for old notes",
+                "(under \"Notes\") port my blog to a static site generator",
+            ]
+        );
+        for marker in ["[!TODO]", "[!Todo]-", "[!todo]+"] {
+            let body = format!("> {marker} Later\n> - write the import script for old notes\n");
+            let items = lines_with_ideas(&body, "markdown", "week.md", Local::now(), None);
+            assert_eq!(items.len(), 1, "{marker}");
+        }
+        let body = "## Notes\n> [!todo]\n> - write the import script for old notes\n> ## Inside\n> - port my blog to a static site generator\n\n> [!note]\n> - write a changelog generator for my notes\n## Ideas\n> [!note]\n> - plain note item that should be read here\n";
+        let items = lines_with_ideas(body, "markdown", "week.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Notes\") write the import script for old notes",
+                "(under \"Notes\") port my blog to a static site generator",
+                "(under \"Ideas\") plain note item that should be read here",
+            ]
+        );
+        // The callout ends at the first line that is not quoted, and another callout ends it too.
+        let body = "> [!todo]\n> - write the import script for old notes\nnot quoted\n> - quoted again but not in the callout\n> [!todo]\n> - port my blog to a static site generator\n> [!note]\n> - write a changelog generator for my notes\n";
+        let items = lines_with_ideas(body, "markdown", "week.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "write the import script for old notes",
+                "port my blog to a static site generator"
+            ]
+        );
 
         let body = "> >- [ ] Add a weekly digest\n>> of finished tasks\n> > - [x] Ship it already\n> > Idea: a tiny menu bar token meter\n>> [!note] Later\n";
         let items = lines_with_ideas(body, "markdown", "nested.md", Local::now(), None);
