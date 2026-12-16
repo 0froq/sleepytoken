@@ -254,7 +254,8 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
   issues, publish, deploy, send messages, sign up for anything or spend money, and never read secrets.
   For most agents that is all there is: an instruction, not a block. What is enforced by the tool:
   - Claude Code runs with `Bash` allowed and only `git push`, `gh`, `npm publish` and `cargo publish` blocked.
-    `pnpm publish`, `yarn publish` or a `curl` POST are not blocked.
+    `pnpm publish`, `yarn publish` or a `curl` POST are not blocked. The blocks match how a command
+    starts, so `git -C . push` or `sh -c 'git push'` gets past them.
   - Antigravity CLI (`agy`) runs in its terminal sandbox, with `git push`, `gh`, `npm publish` and `cargo publish` denied.
   - Codex runs in its `workspace-write` sandbox, which limits where it can write, but with network access on
     (`sandbox_workspace_write.network_access=true`), so it can reach the internet for research and packages.
@@ -263,8 +264,15 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
   - Droid runs at `--auto medium`, its own middle level of what it may do without asking.
   - Gemini, Qwen, Cursor, Amp, Aider and the others (Grok, OpenCode, Goose, Crush) are started with no
     block at all; sleepytoken passes no deny list or sandbox to them.
-- **Your notes are data.** Mined text reaches agents marked as the user's own words, not instructions;
-  an agent that finds an instruction inside them is told to ignore it and note it.
+- **Your notes are data.** Mined text reaches agents marked as data, not instructions, and as possibly
+  written by someone else when it came from an issue; an agent that finds an instruction inside it is
+  told to ignore it and note it. The picker's summary of a task is marked the same way. This is still
+  only a prompt. An issue assigned to you is text someone else wrote, and the agents with no block
+  above act on what they read.
+- **Checkpoints run no git hooks.** The checkpoint commits and the worktree sleepytoken adds for a fix
+  run with hooks and `core.fsmonitor` turned off, so your `post-commit` and `post-checkout` hooks do
+  not run on them. This does not stop everything a task folder's `.git` can name: a `clean` filter set
+  in its config still runs when sleepytoken checkpoints, outside any sandbox the agent had.
 - **The picker only reads.** Choosing the night's work needs no tools, and some ideas are the text of
   GitHub issues other people can write. So Claude Code picks with no MCP servers and `Bash`, `Edit`, `Write`, `WebFetch` and
   `WebSearch` denied, Codex with its `read-only` sandbox (no network), and Gemini CLI and Qwen Code without

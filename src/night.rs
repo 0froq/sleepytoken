@@ -934,6 +934,10 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         let outcome = runner::invoke(
             &agent, &matcher, &prompt, &task.dir, &log_path, deadline, &mut tick,
         );
+        // `runner::invoke` has ended the agent and its tools, and no other worker can claim the
+        // task until it goes back to Pending below, so a lock still here was left by a killed git.
+        // Left in place, it would refuse the save after this run and every later one.
+        tasks::clear_stale_index_lock(&task.dir);
 
         let mut s = lock();
         let st = &mut s.agents[i];
