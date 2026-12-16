@@ -19,6 +19,12 @@ pub fn expand(path: &str) -> PathBuf {
     }
 }
 
+/// A relative folder made absolute against the current folder, so a path written down now still
+/// points at the same place when it is read from another folder. Left as is if that fails.
+pub fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
+}
+
 pub fn tilde(path: &Path) -> String {
     let home = home();
     match path.strip_prefix(&home) {
@@ -431,6 +437,14 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absolute_makes_a_relative_folder_absolute_and_keeps_an_absolute_one() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(absolute(PathBuf::from("nights")), cwd.join("nights"));
+        let abs = cwd.join("already");
+        assert_eq!(absolute(abs.clone()), abs);
+    }
 
     #[test]
     fn expand_keeps_home_with_repeated_separators() {

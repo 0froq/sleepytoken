@@ -297,9 +297,12 @@ fn real_main(cli: Cli) -> Result<()> {
                 only_agents: agents.map(agent_names),
                 reserve_override: reserve,
                 dry_run,
-                out: out
-                    .map(|p| util::expand(&p.to_string_lossy()))
-                    .unwrap_or_else(|| cfg.out_dir()),
+                // Relative to where the night starts, so the report still points at the folder
+                // when it is read from another one.
+                out: util::absolute(
+                    out.map(|p| util::expand(&p.to_string_lossy()))
+                        .unwrap_or_else(|| cfg.out_dir()),
+                ),
                 max_tasks: max_tasks.or(cfg.max_tasks).unwrap_or(6),
                 first_pick: cfg.first_pick.unwrap_or(3),
                 picker: cfg.picker.clone(),
