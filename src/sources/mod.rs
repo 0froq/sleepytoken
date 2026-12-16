@@ -296,10 +296,24 @@ fn logseq_marker<'a>(rest: &'a str, markers: &[&str]) -> Option<&'a str> {
     })
 }
 
-/// The text of an open Logseq task: a block that starts with `TODO`, `DOING`, `LATER`, `NOW` or
-/// `WAITING`, the markers Logseq gives a task until it is `DONE` or `CANCELED`.
+/// The text of an open Logseq task: a block that starts with `TODO`, `DOING`, `LATER`, `NOW`,
+/// `WAITING`, `WAIT`, `STARTED` or `IN-PROGRESS`, the markers Logseq gives a task until it is
+/// `DONE` or `CANCELED`.
 fn logseq_open_task(rest: &str) -> Option<&str> {
-    logseq_marker(rest, &["TODO", "DOING", "LATER", "NOW", "WAITING"]).map(without_priority)
+    logseq_marker(
+        rest,
+        &[
+            "TODO",
+            "DOING",
+            "LATER",
+            "NOW",
+            "WAITING",
+            "WAIT",
+            "STARTED",
+            "IN-PROGRESS",
+        ],
+    )
+    .map(without_priority)
 }
 
 /// `task` without a Logseq priority like `[#A]` right at its start. Logseq writes it after the
@@ -656,6 +670,7 @@ fn ideas_in_lines(
         // dropped, like a checked box.
         let struck = item.is_some_and(|rest| {
             let text = rest.strip_prefix("[ ]").unwrap_or(rest).trim();
+            let text = logseq_open_task(text).unwrap_or(text);
             text.len() > 4
                 && text.starts_with("~~")
                 && text.ends_with("~~")
@@ -810,7 +825,7 @@ mod tests {
 
         // A list item struck through whole was crossed out, like a checked box. One with only
         // some words struck is still open.
-        let body = "## Ideas\n- ~~a weather map for my running routes~~\n- [ ] ~~Build a tiny menu bar token meter~~\n* [ ] Write the ~~old~~ new release notes for the beta\n- [ ] ~~a~~ kite designer ~~b~~ for the beach\n";
+        let body = "## Ideas\n- ~~a weather map for my running routes~~\n- [ ] ~~Build a tiny menu bar token meter~~\n* [ ] Write the ~~old~~ new release notes for the beta\n- [ ] ~~a~~ kite designer ~~b~~ for the beach\n- STARTED ~~Build a weekly digest of finished tasks~~\n- WAIT ~~Get the signed contract back~~\n- IN-PROGRESS ~~Add a weekly digest~~\n";
         let items = lines_with_ideas(body, "markdown", "ideas.md", Local::now(), None);
         let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
         assert_eq!(
@@ -978,7 +993,7 @@ mod tests {
 
     #[test]
     fn logseq_task_markers_are_open_and_closed_tasks() {
-        let body = "- TODO Build a tool that renames screenshots by content\n- LATER Write a post about the night runner\n- NOW Record the demo video\n\t- DOING Port the parser to Rust\n- WAITING Hear back about the API access\n- DONE Ship the old landing page redesign\n- CANCELED Rewrite everything in Go\n- TODO: plain marker line stays an idea line\n- Todo list for the trip, written as prose\n- TODOS are not a marker here at all\n";
+        let body = "- TODO Build a tool that renames screenshots by content\n- LATER Write a post about the night runner\n- NOW Record the demo video\n\t- DOING Port the parser to Rust\n- WAITING Hear back about the API access\n- WAIT Get the signed contract back from the client\n- STARTED Port the notes parser to Rust\n- IN-PROGRESS Add a weekly digest of finished tasks\n- DONE Ship the old landing page redesign\n- CANCELED Rewrite everything in Go\n- TODO: plain marker line stays an idea line\n- Todo list for the trip, written as prose\n- TODOS are not a marker here at all\n";
         let items = lines_with_ideas(
             body,
             "markdown",
@@ -995,6 +1010,9 @@ mod tests {
                 "Record the demo video",
                 "Port the parser to Rust",
                 "Hear back about the API access",
+                "Get the signed contract back from the client",
+                "Port the notes parser to Rust",
+                "Add a weekly digest of finished tasks",
                 "TODO: plain marker line stays an idea line",
             ]
         );
