@@ -123,7 +123,14 @@ pub fn invoke(
     };
     let end_len = std::fs::metadata(log).map(|m| m.len()).unwrap_or(start_len);
     let written = end_len.saturating_sub(start_len);
-    let tail = util::read_tail(log, written.min(8192));
+    let tail = util::read_tail_before(log, end_len, written.min(8192));
+    // A tool the agent started and left running, like a dev server or a test watcher, would keep running all night,
+    // and after the night too. On Windows the job ends it when the run ends. The log is read first: what a tool writes
+    // while it is stopped must not judge the agent's run.
+    #[cfg(not(windows))]
+    if status.is_some() {
+        stop(&mut child);
+    }
     let Some(status) = status else {
         return if reserved {
             Outcome::Reserved
@@ -273,19 +280,31 @@ fn stop(child: &mut std::process::Child, job: Option<&job::Job>) {
     let _ = child.wait();
 }
 
+/// Ends the agent's process group: the agent and every tool it started. TERM first, so they can save; whatever is
+/// still running after 10 s, the agent or a tool that ignores TERM, gets KILL.
 #[cfg(not(windows))]
 fn stop(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
-        let group = format!("-{}", child.id());
-        let _ = Command::new("kill").args(["-TERM", &group]).status();
-        for _ in 0..20 {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return;
+        let group = child.id() as libc::pid_t;
+        // SAFETY: kill(2) with a negative pid only signals that process group; signal 0 only checks it still has a
+        // process in it.
+        let signal = |sig| unsafe { libc::kill(-group, sig) } == 0;
+        if signal(libc::SIGTERM) {
+            let mut left = true;
+            for _ in 0..20 {
+                // Reap the agent once it exits, or it stays in the group as a zombie.
+                let _ = child.try_wait();
+                if !signal(0) {
+                    left = false;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
             }
-            std::thread::sleep(Duration::from_millis(500));
+            if left {
+                signal(libc::SIGKILL);
+            }
         }
-        let _ = Command::new("kill").args(["-KILL", &group]).status();
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -297,6 +316,11 @@ mod unix_tests {
     use crate::agents::UsageKind;
 
     fn run(script: &str) -> Outcome {
+        run_until(script, Local::now() + chrono::Duration::seconds(60)).0
+    }
+
+    /// Runs `script` as the agent in a new folder, which is returned so a test can read what the agent wrote.
+    fn run_until(script: &str, deadline: DateTime<Local>) -> (Outcome, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let agent = Agent {
             name: "sh".into(),
@@ -308,15 +332,101 @@ mod unix_tests {
             reserve_percent: None,
             daily_requests: None,
         };
-        invoke(
+        let outcome = invoke(
             &agent,
             &Matcher::new(&[]),
             "task",
             tmp.path(),
             &tmp.path().join("log.txt"),
-            Local::now() + chrono::Duration::seconds(60),
+            deadline,
             &mut || TickAction::Continue,
-        )
+        );
+        (outcome, tmp)
+    }
+
+    /// The pid of the tool the agent started, which it wrote to `tool.pid`.
+    fn tool_pid(dir: &tempfile::TempDir) -> u32 {
+        std::fs::read_to_string(dir.path().join("tool.pid"))
+            .expect("the agent wrote the pid of its tool")
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// Whether `pid` still runs. A zombie waiting for its new parent to reap it has stopped, so it does not count.
+    fn running(pid: u32) -> bool {
+        let out = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    }
+
+    fn wait_gone(pid: u32) -> bool {
+        for _ in 0..40 {
+            if !running(pid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+        false
+    }
+
+    // An agent that starts a dev server or a test watcher and then finishes must not leave it running all night.
+    #[test]
+    fn a_tool_the_agent_leaves_running_is_stopped_when_it_finishes() {
+        let (outcome, dir) = run_until(
+            "sleep 60 & echo $! > tool.pid; exit 0",
+            Local::now() + chrono::Duration::seconds(60),
+        );
+        assert_eq!(outcome, Outcome::Ok);
+        let pid = tool_pid(&dir);
+        assert!(
+            wait_gone(pid),
+            "the tool the agent started (pid {pid}) is still running"
+        );
+    }
+
+    // The run is judged by what the agent wrote before it exited. A tool that writes `error 429` while it is being
+    // stopped must not turn the agent's finished run into a usage limit.
+    #[test]
+    fn what_a_tool_writes_while_it_is_stopped_does_not_judge_the_run() {
+        let (outcome, dir) = run_until(
+            // The agent exits only once the tool has set its trap, so the tool does write while it is stopped.
+            "(trap 'echo error 429; exit' TERM; touch ready; sleep 60 & wait) & echo $! > tool.pid; \
+             until [ -f ready ]; do sleep 0.05; done; exit 0",
+            Local::now() + chrono::Duration::seconds(60),
+        );
+        let pid = tool_pid(&dir);
+        assert!(
+            wait_gone(pid),
+            "the tool the agent started (pid {pid}) is still running"
+        );
+        assert_eq!(outcome, Outcome::Ok);
+        let log = std::fs::read_to_string(dir.path().join("log.txt")).unwrap();
+        assert!(
+            log.contains("error 429"),
+            "the tool wrote nothing while it was stopped: {log:?}"
+        );
+    }
+
+    // The agent ends on TERM at once, but its tool ignores TERM: it must still be stopped, with KILL.
+    #[test]
+    fn deadline_stops_a_tool_that_ignores_term() {
+        let (outcome, dir) = run_until(
+            "(trap '' TERM; exec sleep 60) & echo $! > tool.pid; sleep 60",
+            Local::now() + chrono::Duration::seconds(2),
+        );
+        assert!(matches!(outcome, Outcome::Timeout(_)), "{outcome:?}");
+        let pid = tool_pid(&dir);
+        assert!(
+            wait_gone(pid),
+            "the tool the agent started (pid {pid}) is still running"
+        );
     }
 
     #[test]

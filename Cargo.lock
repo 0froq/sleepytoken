@@ -737,6 +737,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dirs",
+ "libc",
  "regex",
  "rusqlite",
  "ruzstd",
