@@ -336,16 +336,19 @@ fn without_priority(task: &str) -> &str {
 
 /// `text` without the signs of an Obsidian Tasks task: `📅` due, `⏳` scheduled, `🛫`
 /// start and `➕` created, each with a `YYYY-MM-DD` date; `🔺 ⏫ 🔼 🔽 ⏬` for priority;
-/// `🆔` and `⛔` with the task ids they name; and `🏁 keep` / `🏁 delete` for what to do
-/// once the task is done. They are metadata the plugin keeps at the end of the line, not
+/// `🆔` and `⛔` with the task ids they name; `🏁 keep` / `🏁 delete` for what to do
+/// once the task is done; and `🔁` with a recognisable recurrence rule after it (`every week
+/// on Friday`, `every month when done`, `every Monday`). They are metadata the plugin keeps at the end of the line, not
 /// part of the idea, and they change each time the task is rescheduled. Any other emoji,
-/// a sign with no value after it, and brackets that are not a Dataview field stay. The
+/// a sign with no value after it, a `🔁` with no recognisable rule after it (as in `Add a 🔁
+/// repeat button`), a tag or text after a rule, and brackets that are not a Dataview field stay. The
 /// same fields in Dataview format, as `[due:: 2026-12-18]` or `(repeat:: every day)`, go too.
 fn without_task_signs(text: &str) -> Cow<'_, str> {
     const DATE_SIGNS: [char; 4] = ['📅', '⏳', '🛫', '➕'];
     const PRIORITY_SIGNS: [char; 5] = ['🔺', '⏫', '🔼', '🔽', '⏬'];
     const ID_SIGNS: [char; 2] = ['🆔', '⛔'];
     const DONE_SIGN: char = '🏁';
+    const RECURRENCE_SIGN: char = '🔁';
     // Emoji may carry a variation selector right after them.
     fn after_sign(rest: &str) -> &str {
         rest.strip_prefix('\u{fe0f}').unwrap_or(rest)
@@ -360,6 +363,200 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             }
         });
         (shaped && !rest[10..].starts_with(|c: char| c.is_ascii_digit())).then_some(10)
+    }
+    /// The end of the recurrence rule at the start of `rest` (the text after `🔁`), or `None`
+    /// when what follows is not a rule. A rule is `every`, an optional count, a unit (`day`,
+    /// `weeks`, `weekday`, a weekday or month name, …), an optional `on …` clause (weekdays, `the last Friday`,
+    /// `January 15th`, …) and an optional `when done`. Only those words are consumed, so the
+    /// rule stops before any other sign, tag or text, which stays.
+    fn recurrence_end(rest: &str) -> Option<usize> {
+        // The next word at or after `pos`, as its byte range. Words are ASCII letters and
+        // digits separated by spaces or tabs; anything else (an emoji, `#`, …) ends the rule.
+        fn next_word(rest: &str, pos: usize) -> Option<(usize, usize)> {
+            let bytes = rest.as_bytes();
+            let mut start = pos;
+            while start < bytes.len() && matches!(bytes[start], b' ' | b'\t') {
+                start += 1;
+            }
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
+                end += 1;
+            }
+            (end > start).then_some((start, end))
+        }
+        fn is(rest: &str, word: (usize, usize), options: &[&str]) -> bool {
+            options
+                .iter()
+                .any(|option| rest[word.0..word.1].eq_ignore_ascii_case(option))
+        }
+        const WEEKDAYS: [&str; 17] = [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "mon",
+            "tue",
+            "tues",
+            "wed",
+            "thu",
+            "thur",
+            "thurs",
+            "fri",
+            "sat",
+            "sun",
+        ];
+        const MONTHS: [&str; 24] = [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+            "jan",
+            "feb",
+            "mar",
+            "apr",
+            "jun",
+            "jul",
+            "aug",
+            "sep",
+            "sept",
+            "oct",
+            "nov",
+            "dec",
+        ];
+        // `15`, `15th`, `first`, `last`, … as in `on the 15th` or `on January 15th`.
+        fn ordinal(rest: &str, word: (usize, usize)) -> bool {
+            if is(
+                rest,
+                word,
+                &["first", "second", "third", "fourth", "fifth", "last"],
+            ) {
+                return true;
+            }
+            let text = &rest[word.0..word.1];
+            let digits = text
+                .strip_suffix(|c: char| c.is_ascii_alphabetic())
+                .and_then(|head| head.strip_suffix(|c: char| c.is_ascii_alphabetic()))
+                .unwrap_or(text);
+            !digits.is_empty()
+                && digits.bytes().all(|b| b.is_ascii_digit())
+                && (digits.len() == text.len()
+                    || ["st", "nd", "rd", "th"]
+                        .iter()
+                        .any(|suffix| text[digits.len()..].eq_ignore_ascii_case(suffix)))
+        }
+        let mut word = next_word(rest, 0)?;
+        if !is(rest, word, &["every"]) {
+            return None;
+        }
+        word = next_word(rest, word.1)?;
+        // An optional count: `every 2 weeks`, `every other week`.
+        if rest[word.0..word.1].bytes().all(|b| b.is_ascii_digit()) || is(rest, word, &["other"]) {
+            word = next_word(rest, word.1)?;
+        }
+        // A weekday or month name is a unit too: `every Monday`, `every January`.
+        let named_unit = is(rest, word, &WEEKDAYS) || is(rest, word, &MONTHS);
+        if !named_unit
+            && !is(
+                rest,
+                word,
+                &[
+                    "day", "days", "week", "weeks", "month", "months", "year", "years", "weekday",
+                    "weekdays", "weekend", "weekends",
+                ],
+            )
+        {
+            return None;
+        }
+        let mut end = word.1;
+        // `every January 15th`: the day belongs to the rule, as in `on January 15th`.
+        if is(rest, word, &MONTHS)
+            && let Some(day) = next_word(rest, end).filter(|day| ordinal(rest, *day))
+        {
+            end = day.1;
+        }
+        // An optional `on …` clause, consumed only when it parses as one.
+        if let Some(on) = next_word(rest, end).filter(|word| is(rest, *word, &["on"]))
+            && let Some(first) = next_word(rest, on.1)
+        {
+            let clause_end = if is(rest, first, &WEEKDAYS) {
+                // A weekday list: `on Monday, Wednesday`, `on Monday and Wednesday`.
+                let mut list_end = first.1;
+                loop {
+                    let after_comma = if rest[list_end..].starts_with(',') {
+                        next_word(rest, list_end + 1)
+                    } else {
+                        None
+                    };
+                    let after_and = next_word(rest, list_end)
+                        .filter(|word| is(rest, *word, &["and"]))
+                        .and_then(|and| next_word(rest, and.1));
+                    match after_comma.or(after_and) {
+                        Some(day) if is(rest, day, &WEEKDAYS) => list_end = day.1,
+                        _ => break,
+                    }
+                }
+                Some(list_end)
+            } else if is(rest, first, &["the"]) {
+                // `on the 15th`, `on the last Friday`, `on the 15th of January`.
+                next_word(rest, first.1)
+                    .filter(|word| ordinal(rest, *word))
+                    .map(|nth| {
+                        let mut clause_end = nth.1;
+                        if let Some(day) = next_word(rest, clause_end)
+                            .filter(|word| is(rest, *word, &WEEKDAYS) || is(rest, *word, &["day"]))
+                        {
+                            clause_end = day.1;
+                        }
+                        if let Some(month) = next_word(rest, clause_end)
+                            .filter(|word| is(rest, *word, &["of"]))
+                            .and_then(|of| next_word(rest, of.1))
+                            .filter(|word| is(rest, *word, &MONTHS) || is(rest, *word, &["the"]))
+                        {
+                            clause_end = month.1;
+                            if is(rest, month, &["the"])
+                                && let Some(name) = next_word(rest, clause_end).filter(|word| {
+                                    is(rest, *word, &MONTHS) || is(rest, *word, &["month"])
+                                })
+                            {
+                                clause_end = name.1;
+                            }
+                        }
+                        clause_end
+                    })
+            } else if is(rest, first, &MONTHS) {
+                // `on January 15th`.
+                next_word(rest, first.1)
+                    .filter(|word| ordinal(rest, *word))
+                    .map(|day| day.1)
+            } else if ordinal(rest, first) {
+                Some(first.1)
+            } else {
+                None
+            };
+            if let Some(clause_end) = clause_end {
+                end = clause_end;
+            }
+        }
+        // An optional `when done` suffix.
+        if let Some(done) = next_word(rest, end)
+            .filter(|word| is(rest, *word, &["when"]))
+            .and_then(|when| next_word(rest, when.1))
+            .filter(|word| is(rest, *word, &["done"]))
+        {
+            end = done.1;
+        }
+        Some(end)
     }
     // A Dataview inline field, `[due:: 2026-12-18]` or `(repeat:: every day)`: a name of
     // letters, digits, `-` or `_`, then `::`, a space and a value up to the closing
@@ -426,6 +623,7 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             || c == DONE_SIGN
             || c == '['
             || c == '('
+            || c == RECURRENCE_SIGN
     }) {
         return Cow::Borrowed(text);
     }
@@ -436,6 +634,11 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         let after = &rest[c.len_utf8()..];
         let dropped = if PRIORITY_SIGNS.contains(&c) {
             Some(after_sign(after))
+        } else if c == RECURRENCE_SIGN {
+            // Only a recognisable rule goes; a `🔁` in prose, and whatever follows a rule,
+            // stay.
+            let rule = after_sign(after);
+            recurrence_end(rule).map(|end| &rule[end..])
         } else if DATE_SIGNS.contains(&c) {
             let spaced = after_sign(after).trim_start_matches([' ', '\t']);
             date_len(spaced).map(|n| &spaced[n..])
@@ -1295,6 +1498,57 @@ mod tests {
         assert_eq!(
             without_task_signs("Write 📅\u{fe0f} 2026-12-18 notes ⏳ 2026-12-20"),
             "Write notes"
+        );
+        // A recognisable recurrence rule is dropped, wherever it sits.
+        assert_eq!(
+            without_task_signs("Write the weekly changelog 🔁 every week on Friday 📅 2026-12-18"),
+            "Write the weekly changelog"
+        );
+        assert_eq!(
+            without_task_signs("Back up the photo library 🔁 every month when done"),
+            "Back up the photo library"
+        );
+        assert_eq!(
+            without_task_signs(
+                "Water the plants 🔁 every 2 weeks on Tuesday, Thursday when done 📅 2026-12-18"
+            ),
+            "Water the plants"
+        );
+        assert_eq!(
+            without_task_signs("Pay the rent 🔁 every month on the last Friday"),
+            "Pay the rent"
+        );
+        // A weekday or month name as the unit is a rule too.
+        assert_eq!(
+            without_task_signs("Write the weekly changelog 🔁 every Monday 📅 2026-12-18"),
+            "Write the weekly changelog"
+        );
+        assert_eq!(
+            without_task_signs("Renew the domain 🔁 every January when done"),
+            "Renew the domain"
+        );
+        assert_eq!(
+            without_task_signs("File the annual report 🔁 every January 15th #admin"),
+            "File the annual report #admin"
+        );
+        // A sign after a rule is dropped on its own; a tag or plain text after it stays.
+        assert_eq!(
+            without_task_signs("Back up the photo library 🔁 every month 🏁 delete"),
+            "Back up the photo library"
+        );
+        assert_eq!(
+            without_task_signs("Back up the photo library 🔁 every month #home"),
+            "Back up the photo library #home"
+        );
+        // A `🔁` with no recognisable rule after it is prose and stays, with its text.
+        assert_eq!(
+            without_task_signs("Add a 🔁 repeat button to the player"),
+            "Add a 🔁 repeat button to the player"
+        );
+        assert_eq!(without_task_signs("Add a 🔁 button"), "Add a 🔁 button");
+        assert_eq!(
+            without_task_signs("Repeat 🔁 every banana"),
+            "Repeat 🔁 every banana"
         );
         // A date sign with no date after it, or a date with extra digits, stays.
         assert_eq!(without_task_signs("Write 📅 soon"), "Write 📅 soon");
