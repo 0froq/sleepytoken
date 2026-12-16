@@ -329,6 +329,7 @@ fn format_show_with(
     let wake = cfg.wake.as_deref().unwrap_or("08:00");
     validate_wake(wake)?;
     cfg.check_days()?;
+    cfg.check_first_pick()?;
     cfg.check_out()?;
     // `run` fails on this before the night (#147); say so here too instead of `budget 0 tasks`.
     if cfg.max_tasks == Some(0) {
@@ -693,6 +694,15 @@ mod tests {
             "max_tasks must be at least 1"
         );
         let one: Config = toml::from_str("max_tasks = 1\n").unwrap();
+        assert!(show(&one, None).is_ok());
+
+        // first_pick = 0 picks nothing, and the night ends with "nothing to work on".
+        let zero: Config = toml::from_str("first_pick = 0\n").unwrap();
+        assert_eq!(
+            show(&zero, None).unwrap_err().to_string(),
+            "first_pick in config must be at least 1"
+        );
+        let one: Config = toml::from_str("first_pick = 1\n").unwrap();
         assert!(show(&one, None).is_ok());
 
         let zero: Config = toml::from_str("run_minutes = 0\n").unwrap();

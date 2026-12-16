@@ -271,6 +271,7 @@ fn real_main(cli: Cli) -> Result<()> {
                 bail!("--reserve must be between 0 and 100");
             }
             cfg.check_days()?;
+            cfg.check_first_pick()?;
             cfg.check_out()?;
             if run_minutes.is_none() && cfg.run_minutes == Some(0) {
                 bail!("run_minutes in config must be at least 1");

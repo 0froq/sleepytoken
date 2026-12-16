@@ -100,6 +100,15 @@ impl Config {
         Ok(())
     }
 
+    /// `first_pick = 0` picks no task before the night starts, so with nothing pinned the night
+    /// would end at once with "nothing to work on", though it just found ideas.
+    pub fn check_first_pick(&self) -> Result<()> {
+        if self.first_pick == Some(0) {
+            anyhow::bail!("first_pick in config must be at least 1");
+        }
+        Ok(())
+    }
+
     /// `out = ""` names no folder: the nights would be written in whatever folder sleepytoken
     /// was started from, and every session would count as one of sleepytoken's own and be
     /// skipped, since every path starts with the empty one.
