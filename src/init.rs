@@ -488,7 +488,19 @@ fn format_show_with(
             if let Some(daily) = over.daily_requests
                 && daily > 0
             {
-                notes.push(format!("{daily} requests/day"));
+                // Only Gemini's usage reader reads `daily_requests` (#318), so say so
+                // instead of showing it as applied on every other agent. Decide by the
+                // configured usage kind, not `agents::all`: that drops disabled agents,
+                // so a disabled gemini would be flagged as not reading it.
+                let read = agents::usage_kind(name) == UsageKind::Gemini;
+                if read {
+                    notes.push(format!("{daily} requests/day"));
+                } else {
+                    notes.push(format!(
+                        "{daily} requests/day {}",
+                        ui::amber("(not used: only gemini reads it)")
+                    ));
+                }
             }
             if let Some(r) = over.reserve_percent {
                 notes.push(format!("reserve {r}%"));
@@ -719,6 +731,62 @@ daily_requests = 0
         assert!(out.contains("1000 requests/day"));
         assert!(!out.contains("qwen"));
         assert!(!out.contains("ignored"));
+    }
+
+    #[test]
+    fn format_show_flags_daily_requests_only_gemini_reads() {
+        let cfg: Config = toml::from_str(
+            r#"
+[agents.codex]
+daily_requests = 500
+[agents.claude]
+daily_requests = 500
+[agents.gemini]
+daily_requests = 500
+[agents.mine]
+command = ["mine", "{prompt}"]
+daily_requests = 500
+"#,
+        )
+        .unwrap();
+        let out = ui::shown(&show(&cfg, None).unwrap());
+        let line = |name: &str| {
+            out.lines()
+                .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name} line in {out}"))
+                .to_string()
+        };
+        for name in ["codex", "claude", "mine"] {
+            assert!(
+                line(name).contains("500 requests/day (not used: only gemini reads it)"),
+                "{out}"
+            );
+        }
+        assert!(line("gemini").ends_with("500 requests/day"), "{out}");
+        assert!(!line("gemini").contains("not used"), "{out}");
+
+        // A disabled gemini still reads it when re-enabled, so it is not flagged:
+        // `agents::all` drops disabled agents and must not decide this.
+        let cfg: Config = toml::from_str(
+            "[agents.gemini]\nenabled = false\ndaily_requests = 500\n[agents.codex]\nenabled = false\ndaily_requests = 500\n",
+        )
+        .unwrap();
+        let out = ui::shown(&show(&cfg, None).unwrap());
+        let line = |name: &str| {
+            out.lines()
+                .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name} line in {out}"))
+                .to_string()
+        };
+        assert!(
+            line("gemini").contains("disabled · 500 requests/day"),
+            "{out}"
+        );
+        assert!(!line("gemini").contains("not used"), "{out}");
+        assert!(
+            line("codex").contains("500 requests/day (not used: only gemini reads it)"),
+            "{out}"
+        );
     }
 
     #[test]

@@ -245,6 +245,16 @@ pub fn is_builtin(name: &str) -> bool {
     BUILTINS.iter().any(|b| b.name == name)
 }
 
+/// The usage reader configured for `name`, whether or not the agent is enabled:
+/// `all` drops disabled agents, so it cannot answer this for them. A custom
+/// agent has no usage reader.
+pub fn usage_kind(name: &str) -> UsageKind {
+    BUILTINS
+        .iter()
+        .find(|b| b.name == name)
+        .map_or(UsageKind::None, |b| b.usage)
+}
+
 /// Claude Code keeps its files in `$CLAUDE_CONFIG_DIR` and Codex in `$CODEX_HOME` when those
 /// are set, instead of `~/.claude` and `~/.codex`, and goose and OpenCode keep theirs in
 /// `$XDG_DATA_HOME` instead of `~/.local/share`: a session folder follows them.
