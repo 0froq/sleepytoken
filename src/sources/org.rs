@@ -397,8 +397,14 @@ fn is_planning(line: &str) -> bool {
         .any(|p| line.starts_with(p))
 }
 
-/// Body text worth showing: no drawers, keyword lines, planning lines, timestamps, or
-/// checkbox and idea items (with their continuation lines), which are ideas of their own.
+/// An Org table rule such as `|------+-------|`, which draws the table but says nothing.
+fn is_table_rule(line: &str) -> bool {
+    line.starts_with("|-") && line.chars().all(|c| matches!(c, '|' | '-' | '+'))
+}
+
+/// Body text worth showing: no drawers, keyword lines, planning lines, table rules,
+/// timestamps, or checkbox and idea items (with their continuation lines), which are
+/// ideas of their own.
 fn prose<'a>(body: &[&'a str]) -> Vec<&'a str> {
     let hidden = drawer_mask(body);
     let mut out = Vec::new();
@@ -419,7 +425,11 @@ fn prose<'a>(body: &[&'a str]) -> Vec<&'a str> {
             item_indent = Some(indent(raw));
             continue;
         }
-        if line.starts_with("#+") || line.starts_with("# ") || is_planning(line) {
+        if line.starts_with("#+")
+            || line.starts_with("# ")
+            || is_planning(line)
+            || is_table_rule(line)
+        {
             continue;
         }
         let text = strip_stamps(line);
@@ -896,6 +906,22 @@ Some notes text here that is long enough to be a note snippet.
                 "(under \"Useful references\") Half-done checkbox about the settings dialog layout"
             ]
         );
+    }
+
+    #[test]
+    fn table_rules_are_skipped_in_notes() {
+        let body = "* Pricing for the sync service
+| Plan | Price |
+|------+-------|
+| Free |     0 |
+| Pro  |    19 |
+Pro covers teams up to five people, with a trial of seven days.
+";
+        let items = parse(body, "org", "notes.org", Local::now(), 21);
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(texts.len(), 1);
+        assert!(!texts[0].contains("|---"), "{}", texts[0]);
+        assert!(texts[0].contains("| Pro | 19 |"), "{}", texts[0]);
     }
 
     #[test]
