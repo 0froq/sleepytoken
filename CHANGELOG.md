@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Claude's memory files are read from `$CLAUDE_CONFIG_DIR/projects` when `CLAUDE_CONFIG_DIR` is set, as its sessions are. Before, only `~/.claude/projects` was looked in, so with Claude's folder moved its memory files were never read (#322, #427 by @kanalia7355).
 - A `%%` or `<!--` inside inline code, like `` `%%` ``, opens no comment. Before, it hid the rest of the note as a comment, so the ideas after it were never read. A comment outside the backticks on the same line is still hidden (#309, #426 by @kanalia7355).
 - An empty `limit_patterns` entry, like `""` or `"  "`, is left out, and `sleepytoken config` marks it `(empty pattern, ignored)`. Before, it matched every reply, so every short reply counted as hitting the usage limit (#326, #425 by @lumpen-mya).
 - Copilot runs with `gh` denied at night, like `git push`, as Claude Code and `agy` are. Before, it could run `gh` and so open issues and pull requests. The README's agents table and Safety section say so (#332, #423 by @kanalia7355).

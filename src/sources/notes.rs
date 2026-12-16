@@ -32,6 +32,23 @@ const REPO_NOTE_FILES: &[&str] = &[
     "PLAN.md",
 ];
 
+/// Claude Code keeps its files in `$CLAUDE_CONFIG_DIR` instead of `~/.claude` when that is
+/// set, so its project folders follow it, as the session folders do.
+fn claude_projects_dir(env: impl Fn(&str) -> Option<String>) -> PathBuf {
+    util::expand(&crate::agents::moved_home("~/.claude/projects", env))
+}
+
+/// The `memory` folder of each Claude project, wherever Claude keeps its files.
+fn claude_memory_dirs(env: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let Ok(projects) = std::fs::read_dir(claude_projects_dir(env)) else {
+        return Vec::new();
+    };
+    projects
+        .flatten()
+        .map(|p| p.path().join("memory"))
+        .collect()
+}
+
 fn note_dirs(cfg: &Config) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = cfg
         .sources
@@ -46,11 +63,7 @@ fn note_dirs(cfg: &Config) -> Vec<PathBuf> {
                 &config_dir.join("obsidian/obsidian.json"),
             ));
         }
-        if let Ok(projects) = std::fs::read_dir(util::home().join(".claude/projects")) {
-            for p in projects.flatten() {
-                dirs.push(p.path().join("memory"));
-            }
-        }
+        dirs.extend(claude_memory_dirs(|key| std::env::var(key).ok()));
     }
     dirs.retain(|d| d.is_dir());
     dirs.sort();
@@ -403,6 +416,33 @@ mod tests {
                 .arg(target)
                 .output()
                 .is_ok_and(|o| o.status.success());
+    }
+
+    #[test]
+    fn memory_folders_follow_claude_config_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("claude-config");
+        for project in ["-work-app", "-other-app"] {
+            std::fs::create_dir_all(config.join("projects").join(project).join("memory")).unwrap();
+        }
+        // A trailing slash on the moved home does not double up.
+        let moved = format!("{}/", config.display());
+        let env = |key: &str| (key == "CLAUDE_CONFIG_DIR").then(|| moved.clone());
+        assert_eq!(claude_projects_dir(env), config.join("projects"));
+        let mut dirs = claude_memory_dirs(env);
+        dirs.sort();
+        assert_eq!(
+            dirs,
+            [
+                config.join("projects/-other-app/memory"),
+                config.join("projects/-work-app/memory"),
+            ]
+        );
+        // Unset or blank, the usual folder.
+        let usual = util::home().join(".claude/projects");
+        assert_eq!(claude_projects_dir(|_| None), usual);
+        assert_eq!(claude_projects_dir(|_| Some(" ".into())), usual);
+        assert_eq!(claude_projects_dir(|_| Some("".into())), usual);
     }
 
     #[test]

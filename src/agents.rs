@@ -248,7 +248,7 @@ pub fn is_builtin(name: &str) -> bool {
 /// Claude Code keeps its files in `$CLAUDE_CONFIG_DIR` and Codex in `$CODEX_HOME` when those
 /// are set, instead of `~/.claude` and `~/.codex`, and goose and OpenCode keep theirs in
 /// `$XDG_DATA_HOME` instead of `~/.local/share`: a session folder follows them.
-fn moved_home(dir: &str, env: impl Fn(&str) -> Option<String>) -> String {
+pub(crate) fn moved_home(dir: &str, env: impl Fn(&str) -> Option<String>) -> String {
     for (home, key) in [
         ("~/.claude", "CLAUDE_CONFIG_DIR"),
         ("~/.codex", "CODEX_HOME"),
