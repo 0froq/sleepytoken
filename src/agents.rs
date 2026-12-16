@@ -340,7 +340,10 @@ fn apply(agent: &mut Agent, over: &AgentOverride) {
         agent.command = cmd.clone();
     }
     if let Some(p) = &over.limit_patterns {
-        agent.limit_patterns.extend(p.iter().cloned());
+        // An empty pattern matches any reply, so it would count every run as a usage limit.
+        agent
+            .limit_patterns
+            .extend(p.iter().filter(|pat| !pat.trim().is_empty()).cloned());
     }
     if let Some(dirs) = &over.sessions {
         agent.sessions = dirs
@@ -403,6 +406,19 @@ mod tests {
         assert!(found.is_absolute());
         assert_eq!(found, tmp.path().join("bin/x"));
         assert!(command_path_in("./bin/none", tmp.path()).is_none());
+    }
+
+    #[test]
+    fn empty_limit_patterns_are_left_out() {
+        // An empty pattern matches every reply, so it would make every run look like a
+        // usage limit (#326).
+        let cfg: Config = toml::from_str(
+            "[agents.mine]\ncommand = [\"/bin/echo\"]\nlimit_patterns = [\"\", \"  \", \"out of juice\"]\n",
+        )
+        .unwrap();
+        let agents = all(&cfg);
+        let mine = agents.iter().find(|a| a.name == "mine").unwrap();
+        assert_eq!(mine.limit_patterns, ["out of juice"]);
     }
 
     #[test]

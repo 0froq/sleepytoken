@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An empty `limit_patterns` entry, like `""` or `"  "`, is left out, and `sleepytoken config` marks it `(empty pattern, ignored)`. Before, it matched every reply, so every short reply counted as hitting the usage limit (#326, #425 by @lumpen-mya).
 - Copilot runs with `gh` denied at night, like `git push`, as Claude Code and `agy` are. Before, it could run `gh` and so open issues and pull requests. The README's agents table and Safety section say so (#332, #423 by @kanalia7355).
 - `sleepytoken init` names the path when it cannot write the config, like `writing /tmp/x/locked/config.toml: Permission denied (os error 13)` or `creating /tmp/x/locked/sub: ...`. Before, it said only `Permission denied (os error 13)` (#330, #422 by @kanalia7355).
 - Ideas under a Logseq heading block, like `- ## Ideas` with the ideas indented under it, are read, with `(under "Ideas")`. Before, the heading was a list item, so it set no heading and the ideas under it were never read. A tag like `- #work` does not set the heading (#334, #420 by @kanalia7355).

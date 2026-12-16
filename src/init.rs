@@ -496,12 +496,16 @@ fn format_show_with(
                 notes.push(format!("sessions: {}", sessions.join(", ")));
             }
             let mut invalid_patterns = Vec::new();
+            let mut empty_pattern = false;
             if let Some(patterns) = &over.limit_patterns
                 && !patterns.is_empty()
             {
                 notes.push(format!("{} limit pattern(s)", patterns.len()));
                 for pat in patterns {
-                    if regex::Regex::new(pat).is_err() {
+                    // `agents::apply` leaves these out: they would match every reply.
+                    if pat.trim().is_empty() {
+                        empty_pattern = true;
+                    } else if regex::Regex::new(pat).is_err() {
                         invalid_patterns.push(pat.as_str());
                     }
                 }
@@ -516,6 +520,9 @@ fn format_show_with(
             }
             for pat in invalid_patterns {
                 shown.push(ui::amber(&format!("(not a valid regex: {pat})")));
+            }
+            if empty_pattern {
+                shown.push(ui::amber("(empty pattern, ignored)"));
             }
             if ignored {
                 shown.push(ui::amber("(unknown agent, no command)"));
@@ -870,6 +877,25 @@ limit_patterns = ["out of tokens", "no juice left (plan: free"]
             !fake_line.contains("(not a valid regex: out of tokens)"),
             "{out}"
         );
+    }
+
+    #[test]
+    fn format_show_marks_empty_limit_patterns_as_ignored() {
+        let cfg: Config = toml::from_str(
+            r#"
+[agents.fake]
+command = ["sh", "-c", "echo hi", "{prompt}"]
+limit_patterns = ["", "out of tokens"]
+"#,
+        )
+        .unwrap();
+        let out = show(&cfg, None).unwrap();
+        let fake_line = out
+            .lines()
+            .find(|l| l.trim_start().starts_with("fake"))
+            .expect("fake line");
+        assert!(fake_line.contains("(empty pattern, ignored)"), "{out}");
+        assert!(!fake_line.contains("(not a valid regex"), "{out}");
     }
 
     #[test]
