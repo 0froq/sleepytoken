@@ -26,8 +26,13 @@ pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
 
 fn excerpt(path: &Path, lines: usize) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
-    let body: Vec<&str> = text.lines().take(lines).collect();
-    Some(body.join("\n"))
+    let excerpt = text
+        .lines()
+        .skip_while(|line| line.trim().is_empty())
+        .take(lines)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!excerpt.is_empty()).then_some(excerpt)
 }
 
 fn strip_marks(line: &str) -> String {
@@ -687,6 +692,58 @@ mod tests {
             ),
             "{report}"
         );
+    }
+
+    #[test]
+    fn report_falls_back_to_notes_when_done_is_blank() {
+        let padded_done = format!("{}Finished.\n", " \t\n".repeat(20));
+        for (done, notes, expected_excerpt) in [
+            ("", "Notes from the run.\n", Some("> Notes from the run.")),
+            (
+                " \t\n\n",
+                "Notes from the run.\n",
+                Some("> Notes from the run."),
+            ),
+            (" \t\n", "\n   \n", None),
+            ("Finished.\n", "Notes from the run.\n", Some("> Finished.")),
+            (
+                padded_done.as_str(),
+                "Notes from the run.\n",
+                Some("> Finished."),
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let task_dir = dir.path().join("sample-task");
+            std::fs::create_dir(&task_dir).unwrap();
+            std::fs::write(task_dir.join("DONE.md"), done).unwrap();
+            std::fs::write(task_dir.join("NOTES.md"), notes).unwrap();
+            let task = Task {
+                slug: "sample-task".into(),
+                title: "Sample task".into(),
+                kind: "build".into(),
+                why: String::new(),
+                brief: String::new(),
+                repo: None,
+                from: vec![],
+                dir: task_dir,
+                branch: None,
+                status: Status::Done,
+                agents: vec!["solo".into()],
+                last_agent: None,
+                runs: 1,
+                failures: 0,
+                note: String::new(),
+                limited_by: vec![],
+            };
+            let now = Local::now();
+            write(dir.path(), &[task], &[agent_state("solo", 1, 0)], now, now).unwrap();
+            let report = std::fs::read_to_string(dir.path().join("REPORT.md")).unwrap();
+            let (attribution, excerpt) =
+                report.split_once("- Worked on by: solo (1 run)\n").unwrap();
+            assert!(attribution.contains("## Work"), "{report}");
+            let block = excerpt.lines().find(|line| line.starts_with("> "));
+            assert_eq!(block, expected_excerpt, "{report}");
+        }
     }
 
     #[test]
