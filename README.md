@@ -101,7 +101,7 @@ sleepytoken run "X and Reddit launch posts plus a 30s demo video for ~/code/my-a
 sleepytoken pin "a menu bar app that shows tokens left"   # queue it for the next night
 ```
 
-It doesn't have to be code: posts, docs or a demo video (with `ffmpeg` or `vhs` installed) end up as files in the task folder. Nothing is ever posted or sent for you.
+It doesn't have to be code: posts, docs or a demo video (with `ffmpeg` or `vhs` installed) end up as files in the task folder. sleepytoken never posts or sends anything for you, but for most agents that is an instruction in the prompt (see [Safety](#safety)).
 
 In the morning:
 
@@ -122,14 +122,14 @@ Every agent installed on your `PATH` takes part. Each one runs headless, in the 
 
 | Agent | Runs as | Knows its budget from |
 | --- | --- | --- |
-| Claude Code | `claude -p`, edits accepted, `git push`, `gh` and publishing blocked | its session logs: limit messages and reset time |
-| Codex | `codex exec --sandbox workspace-write` | its session files: 5-hour and weekly windows, used percent and reset time |
-| Gemini CLI | `gemini --approval-mode yolo` | its quota message; with `daily_requests` set, an estimate from the replies in its session files over the last 24 hours (it stores no quota itself) |
+| Claude Code | `claude -p`, edits accepted, `Bash` allowed with `git push`, `gh`, `npm publish` and `cargo publish` blocked | its session logs: limit messages and reset time |
+| Codex | `codex exec --sandbox workspace-write`, network access on | its session files: 5-hour and weekly windows, used percent and reset time |
+| Gemini CLI | `gemini --approval-mode yolo`, nothing blocked | its quota message; with `daily_requests` set, an estimate from the replies in its session files over the last 24 hours (it stores no quota itself) |
 | Antigravity CLI (`agy`) | `agy -p --mode accept-edits --sandbox`, `proceed-in-sandbox`, `git push`, `gh` and publishing denied | `agy usage --json`: 5-hour and weekly windows, remaining percent and reset time |
 | Grok CLI | `grok -p` | its limit message |
-| Cursor | `cursor-agent -p --force` | its limit message |
+| Cursor | `cursor-agent -p --force`, nothing blocked | its limit message |
 | Copilot CLI | `copilot -p --allow-all-tools`, `git push` and `gh` denied | its limit message |
-| OpenCode, Qwen Code, Droid, Amp, Goose, Crush, Aider | their headless modes | their limit messages |
+| OpenCode, Qwen Code, Droid, Amp, Goose, Crush, Aider | their headless modes (Qwen `--yolo`, Droid `--auto medium`, Amp `--dangerously-allow-all`, Aider `--yes-always`), no deny list or sandbox from sleepytoken | their limit messages |
 | Anything else | your command in the config | the patterns you give it |
 
 Where a budget is readable, sleepytoken plans with it: an agent already at its limit waits for its
@@ -252,7 +252,17 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
 
 - **No questions, no outside actions.** Every prompt says: stay in this folder, never push, open PRs or
   issues, publish, deploy, send messages, sign up for anything or spend money, and never read secrets.
-  Claude Code, Antigravity CLI (`agy`) and Copilot also get `git push` and `gh` blocked at the tool level, and Codex and Antigravity CLI run in their workspace/OS sandboxes.
+  For most agents that is all there is: an instruction, not a block. What is enforced by the tool:
+  - Claude Code runs with `Bash` allowed and only `git push`, `gh`, `npm publish` and `cargo publish` blocked.
+    `pnpm publish`, `yarn publish` or a `curl` POST are not blocked.
+  - Antigravity CLI (`agy`) runs in its terminal sandbox, with `git push`, `gh`, `npm publish` and `cargo publish` denied.
+  - Codex runs in its `workspace-write` sandbox, which limits where it can write, but with network access on
+    (`sandbox_workspace_write.network_access=true`), so it can reach the internet for research and packages.
+    Nothing blocks a request it sends.
+  - Copilot runs with all tools allowed and only `git push` and `gh` denied.
+  - Droid runs at `--auto medium`, its own middle level of what it may do without asking.
+  - Gemini, Qwen, Cursor, Amp, Aider and the others (Grok, OpenCode, Goose, Crush) are started with no
+    block at all; sleepytoken passes no deny list or sandbox to them.
 - **Your notes are data.** Mined text reaches agents marked as the user's own words, not instructions;
   an agent that finds an instruction inside them is told to ignore it and note it.
 - **Nothing is lost when the budget runs out.** Every task folder is a git repository (or a worktree
