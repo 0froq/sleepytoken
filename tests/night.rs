@@ -320,6 +320,47 @@ fn dry_run_starts_no_agent() {
 }
 
 #[test]
+fn dry_run_lists_the_prompt_and_pins_and_keeps_the_queue() {
+    let (_tmp, root, config) = setup();
+    let out_dir = root.join("nights");
+    let pin = sleepytoken(&root, &config)
+        .args(["pin", "write a haiku about tokens"])
+        .output()
+        .unwrap();
+    assert!(pin.status.success());
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "add a dark mode toggle",
+            "--dry-run",
+            "--for",
+            "1h",
+            "--agents",
+            "sleepy",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    let first = stdout
+        .find("Runs first (your prompt and pins):")
+        .expect(&stdout);
+    let prompt = stdout.find("add a dark mode toggle").expect(&stdout);
+    let pinned = stdout.find("write a haiku about tokens").expect(&stdout);
+    let ideas = stdout.find("Top ideas tonight").expect(&stdout);
+    assert!(
+        first < prompt && prompt < pinned && pinned < ideas,
+        "{stdout}"
+    );
+    let status = sleepytoken(&root, &config).arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(status.contains("1 pinned for tonight"), "{status}");
+    assert!(!out_dir.exists());
+}
+
+#[test]
 fn zero_max_tasks_fails_before_anything_starts() {
     let (_tmp, root, config) = setup();
     let out_dir = root.join("nights");

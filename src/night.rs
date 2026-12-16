@@ -107,6 +107,15 @@ fn reserve_hit(agent: &Agent, usage: &Usage) -> Option<(f64, f64)> {
 
 pub use crate::tasks::{queue_path, take_queue};
 
+/// What runs before any idea: the prompt, then each pinned task. A pin equal to the prompt is the
+/// same task, so it is listed once (the real run skips it the same way).
+fn runs_first(prompt: Option<&str>, pins: &[String]) -> Vec<String> {
+    let prompt = prompt.map(str::trim);
+    let mut out: Vec<String> = prompt.map(str::to_string).into_iter().collect();
+    out.extend(pins.iter().filter(|p| Some(p.as_str()) != prompt).cloned());
+    out
+}
+
 /// Why a picker run gave no list, in words for the night's log: not `Failed("...")`.
 fn pick_failure(outcome: &Outcome) -> String {
     match outcome {
@@ -328,6 +337,15 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     );
 
     let Some(night) = night else {
+        let pins = tasks::queue_items(&std::fs::read_to_string(queue_path()).unwrap_or_default());
+        let first = runs_first(opts.prompt.as_deref(), &pins);
+        if !first.is_empty() {
+            println!();
+            println!("{}", ui::bold("Runs first (your prompt and pins):"));
+            for text in &first {
+                println!("  {} {}", ui::moon("▸"), util::cut(text, 90));
+            }
+        }
         println!();
         println!(
             "{}",
@@ -1041,6 +1059,24 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dry_run_lists_the_prompt_then_the_pins_once() {
+        let pins = vec![
+            "add a dark mode toggle".to_string(),
+            "write a haiku".to_string(),
+        ];
+        assert_eq!(
+            runs_first(Some(" add a dark mode toggle "), &pins),
+            ["add a dark mode toggle", "write a haiku"]
+        );
+        assert_eq!(runs_first(None, &pins), pins);
+        assert_eq!(
+            runs_first(Some("fix it"), &pins[1..]),
+            ["fix it", "write a haiku"]
+        );
+        assert!(runs_first(None, &[]).is_empty());
+    }
 
     #[test]
     fn a_limit_that_lifts_on_another_day_is_logged_with_its_day() {
