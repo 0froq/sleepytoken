@@ -194,13 +194,37 @@ fn percent(raw: &str) -> std::result::Result<f64, String> {
         .map_err(|_| format!("{raw:?} is not a percent, like 20 or 20%"))
 }
 
+/// A task folder without the separator tab completion adds. A root stays whole: `/`, and a drive root on Windows.
+fn trim_folder(folder: &str) -> String {
+    let trimmed = folder.trim_end_matches(std::path::is_separator);
+    if trimmed.is_empty() {
+        folder.to_string()
+    } else if cfg!(windows) && trimmed.ends_with(':') {
+        format!("{trimmed}{}", std::path::MAIN_SEPARATOR)
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// A pin as it is compared for "already pinned": a `continue` folder is trimmed, so a line an earlier build
+/// queued with a trailing separator still matches the same folder pinned now.
+fn same_pin_text(line: &str) -> String {
+    match line.strip_prefix("continue ") {
+        Some(folder) => format!("continue {}", trim_folder(folder.trim())),
+        None => line.to_string(),
+    }
+}
+
 fn pin_text(text: Vec<String>) -> Result<String> {
     let text = text.join(" ");
     if text.trim().is_empty() {
         bail!("nothing to pin");
     }
     if let Some(folder) = text.trim().strip_prefix("continue ") {
-        let dir = util::expand(folder.trim());
+        // Tab completion adds a trailing `/`: the same folder must pin once.
+        let folder = trim_folder(folder.trim());
+        let folder = folder.as_str();
+        let dir = util::expand(folder);
         if !dir.join("TASK.md").is_file() {
             bail!(
                 "no task to continue at {} (it has no TASK.md)",
@@ -215,6 +239,7 @@ fn pin_text(text: Vec<String>) -> Result<String> {
             }
             return Ok(format!("continue {folder}"));
         }
+        return Ok(format!("continue {folder}"));
     }
     Ok(text)
 }
@@ -392,9 +417,10 @@ fn real_main(cli: Cli) -> Result<()> {
             // The same thing pinned twice would run as two tasks tonight.
             let line = text.replace('\n', " ");
             let queued = std::fs::read_to_string(&path).unwrap_or_default();
+            let wanted = same_pin_text(line.trim());
             if tasks::queue_items(&queued)
                 .iter()
-                .any(|item| item == line.trim())
+                .any(|item| same_pin_text(item) == wanted)
             {
                 ui::ok(&format!("already pinned for tonight: {}", line.trim()));
                 return Ok(());
@@ -526,6 +552,30 @@ mod tests {
         let report = report_json(std::path::Path::new("/tmp/2026-12-08"), "# Done\n");
         assert_eq!(report["night"], "/tmp/2026-12-08");
         assert_eq!(report["report"], "# Done\n");
+    }
+
+    #[test]
+    fn a_continue_folder_loses_its_trailing_separator_but_not_a_root() {
+        assert_eq!(trim_folder("/tmp/task/"), "/tmp/task");
+        assert_eq!(trim_folder("~/sleepytoken/task//"), "~/sleepytoken/task");
+        assert_eq!(trim_folder("/"), "/");
+        if cfg!(windows) {
+            assert_eq!(trim_folder("C:\\tasks\\a\\"), "C:\\tasks\\a");
+            assert_eq!(trim_folder("C:\\"), "C:\\");
+        }
+    }
+
+    #[test]
+    fn a_queued_continue_line_with_a_trailing_separator_matches_the_same_folder() {
+        assert_eq!(
+            same_pin_text("continue /tmp/task/"),
+            same_pin_text("continue /tmp/task")
+        );
+        assert_ne!(
+            same_pin_text("continue /tmp/task"),
+            same_pin_text("continue /tmp/other")
+        );
+        assert_eq!(same_pin_text("Write notes/"), "Write notes/");
     }
 
     #[test]

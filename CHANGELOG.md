@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pin "continue <folder>/"` with a trailing `/` (or `\` on Windows), as tab completion gives it, is the same pin as `continue <folder>`: the second `pin` says `already pinned for tonight`. Before, the folder was kept as typed, so the night made two tasks from it, `menu-bar-app` and `menu-bar-app-2`, both working in the one folder (#366, #401 by @luciertanner).
 - A task that gave up after repeated failures is counted in the report's header and in the `good morning` line and notification: `0 done, 0 in progress, 1 gave up`. Before, it was in neither count, so a night where every task gave up read `0 done, 0 in progress`, the same as a night with nothing to do. A night with no task that gave up reads as before (#367, #400 by @luciertanner).
 - The report's `Keep` line for a fix branch says its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so you run those checks before you merge, and the README says the same. Before, nothing said the hooks were skipped (#447, #452 by @ibnaleem).
 - A Dataview task field, like `[due:: 2026-12-18]` or `(repeat:: every day)`, is dropped from the idea text. Before, it stayed in the text. Brackets that are not a field, like `[draft]`, `[[Page]]` and `(see the Foo::bar docs)`, stay (#312, #451 by @mjmajlesi).
