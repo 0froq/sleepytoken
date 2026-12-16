@@ -131,22 +131,65 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
     for dir in note_dirs(cfg) {
         let mut skipped_templates: Vec<PathBuf> =
             obsidian_templates_dir(&dir).into_iter().collect();
+        // Within one folder, a subfolder reached through several links (or a link back up
+        // the tree) is walked once, as in the Org source. Each configured folder keeps its
+        // own depth allowance. Remember the shallowest depth each folder was walked at: a
+        // folder first reached near the depth limit had its contents truncated, so a later,
+        // shallower route to it must be walked again or notes below it are lost.
+        let mut visited: std::collections::HashMap<PathBuf, usize> =
+            std::collections::HashMap::new();
         for entry in WalkDir::new(&dir)
             .max_depth(6)
+            .follow_links(true)
+            // Sorted, so which route reaches a folder first (and which spelling of a
+            // linked note is kept) does not depend on filesystem entry order.
+            .sort_by_file_name()
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
+                // Exclusions apply to where a link points, not only to its spelling:
+                // `alias -> Templates` (or a hidden folder, `node_modules`, Logseq's
+                // internal folder) must not smuggle excluded notes back in.
+                let real = e
+                    .file_type()
+                    .is_dir()
+                    .then(|| std::fs::canonicalize(e.path()).ok())
+                    .flatten();
+                let target_name = real
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .map(|n| n.to_string_lossy());
                 // The graph itself can be named logseq too. Only its internal folder holds backups.
-                if name == "logseq"
-                    && e.file_type().is_dir()
+                if e.file_type().is_dir()
                     && e.path().join("config.edn").is_file()
+                    && (name == "logseq" || target_name.as_deref() == Some("logseq"))
                 {
                     return false;
                 }
                 if e.file_type().is_dir()
-                    && skipped_templates
-                        .iter()
-                        .any(|tpl| e.path() == tpl || e.path().starts_with(tpl))
+                    && skipped_templates.iter().any(|tpl| {
+                        e.path() == tpl
+                            || e.path().starts_with(tpl)
+                            || real.as_deref().is_some_and(|real| {
+                                let tpl =
+                                    std::fs::canonicalize(tpl).unwrap_or_else(|_| tpl.clone());
+                                real == tpl || real.starts_with(&tpl)
+                            })
+                    })
+                {
+                    return false;
+                }
+                // A link straight into a nested vault's templates folder, reached before
+                // that vault itself was walked and its templates registered above.
+                if e.depth() > 0
+                    && e.path_is_symlink()
+                    && let Some(real) = &real
+                    && real.ancestors().skip(1).any(|vault| {
+                        obsidian_templates_dir(vault).is_some_and(|tpl| {
+                            let tpl = std::fs::canonicalize(&tpl).unwrap_or(tpl);
+                            real == &tpl || real.starts_with(&tpl)
+                        })
+                    })
                 {
                     return false;
                 }
@@ -157,8 +200,24 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
                         .iter()
                         .any(|m| e.path().join(m).exists())
                         || (e.path().join(".git").exists() && !is_obsidian));
-                let keep =
-                    !(name.starts_with('.') && e.depth() > 0) && name != "node_modules" && !project;
+                let target_excluded = e.depth() > 0
+                    && target_name
+                        .as_deref()
+                        .is_some_and(|target| target.starts_with('.') || target == "node_modules");
+                let keep = !(name.starts_with('.') && e.depth() > 0)
+                    && name != "node_modules"
+                    && !target_excluded
+                    && !project;
+                if keep && e.file_type().is_dir() {
+                    let real = real.unwrap_or_else(|| e.path().into());
+                    // Skip only if an earlier walk had at least as much depth left; a
+                    // shallower route re-walks (files are de-duplicated below). Each
+                    // re-walk is strictly shallower, so link cycles still terminate.
+                    if visited.get(&real).is_some_and(|&depth| depth <= e.depth()) {
+                        return false;
+                    }
+                    visited.insert(real, e.depth());
+                }
                 if keep
                     && e.depth() > 0
                     && e.file_type().is_dir()
@@ -515,6 +574,78 @@ mod tests {
     }
 
     #[test]
+    fn linked_subfolder_is_read_once_and_a_link_back_up_does_not_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        let work = tmp.path().join("work-notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(
+            notes.join("todo.md"),
+            "- [ ] Write the release notes for the beta\n",
+        )
+        .unwrap();
+        std::fs::write(
+            work.join("ideas.md"),
+            "- [ ] Build a tiny menu bar token meter\n",
+        )
+        .unwrap();
+        if !link_dir(&work, &notes.join("work")) {
+            return;
+        }
+        // The same folder under a second name, and a link back up to the notes folder:
+        // neither may make a note be read twice (or the walk loop).
+        link_dir(&work, &notes.join("work-again"));
+        link_dir(&notes, &notes.join("up"));
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            notes.display().to_string()
+        ))
+        .unwrap();
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (2, 2));
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.contains("release notes")));
+        assert_eq!(
+            texts
+                .iter()
+                .filter(|t| t.contains("menu bar token meter"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn folder_first_reached_at_the_depth_limit_is_rewalked_via_a_shallow_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        let shared = tmp.path().join("shared-notes");
+        std::fs::create_dir_all(shared.join("sub")).unwrap();
+        std::fs::write(
+            shared.join("sub/ideas.md"),
+            "- [ ] Build a tiny menu bar token meter\n",
+        )
+        .unwrap();
+        // The deep route puts the shared folder at depth 6, where the walk stops, so its
+        // subfolder is never entered from there. Named to sort before the shallow link
+        // below, so it is the route taken first.
+        let deep = notes.join("a/b/c/d/e");
+        std::fs::create_dir_all(&deep).unwrap();
+        if !link_dir(&shared, &deep.join("deep-link")) {
+            return;
+        }
+        link_dir(&shared, &notes.join("z-shared"));
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            notes.display().to_string()
+        ))
+        .unwrap();
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("menu bar token meter"));
+    }
+
+    #[test]
     fn logseq_backups_do_not_count_as_notes() {
         let tmp = tempfile::tempdir().unwrap();
         let graph = tmp.path().join("logseq");
@@ -599,6 +730,83 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!((items.len(), files), (1, 1));
         assert!(items[0].text.contains("SQLite viewer"));
+    }
+
+    #[test]
+    fn links_into_excluded_folders_do_not_smuggle_notes_back_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("vault");
+        for dir in [
+            ".obsidian",
+            "Templates",
+            ".hidden",
+            "node_modules/pkg",
+            "logseq/bak",
+        ] {
+            std::fs::create_dir_all(vault.join(dir)).unwrap();
+        }
+        std::fs::write(
+            vault.join(".obsidian/templates.json"),
+            r#"{"folder":"Templates"}"#,
+        )
+        .unwrap();
+        std::fs::write(vault.join("logseq/config.edn"), "").unwrap();
+        for note in [
+            "Templates/Daily.md",
+            ".hidden/secret.md",
+            "node_modules/pkg/readme.md",
+            "logseq/bak/backup.md",
+        ] {
+            std::fs::write(
+                vault.join(note),
+                "- [ ] Excluded note that must stay excluded\n",
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            vault.join("ideas.md"),
+            "- [ ] Ship a lightweight SQLite viewer\n",
+        )
+        .unwrap();
+        // Differently named links into each excluded folder.
+        for (target, link) in [
+            ("Templates", "alias-templates"),
+            (".hidden", "alias-hidden"),
+            ("node_modules", "alias-modules"),
+            ("logseq", "alias-logseq"),
+        ] {
+            if !link_dir(&vault.join(target), &vault.join(link)) {
+                return;
+            }
+        }
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(vault.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("SQLite viewer"));
+    }
+
+    #[test]
+    fn a_linked_repository_note_keeps_its_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Named so the notes-folder spelling sorts before the repository one.
+        let notes = tmp.path().join("a-notes");
+        let repo = tmp.path().join("z-repo");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(
+            repo.join("TODO.md"),
+            "- [ ] Write the import script for old notes\n",
+        )
+        .unwrap();
+        if !link_dir(&repo.join("TODO.md"), &notes.join("linked.md")) {
+            return;
+        }
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(notes.display().to_string());
+        let (items, files) = markdown(&cfg, std::slice::from_ref(&repo));
+        assert_eq!((items.len(), files), (1, 1));
+        assert_eq!(items[0].repo.as_deref(), Some(repo.as_path()));
     }
 
     #[test]
