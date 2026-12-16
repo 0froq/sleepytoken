@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An agent's reply about a team running out of credits or an editor running out of tokens no longer stops the agent. Account messages such as `You're out of credits` and `You've run out of tokens` still count as limits (#372).
 - The value of an `Authorization: Basic ...` header, in any case, is hidden, like `Bearer`: `Authorization: Basic [redacted]`. Before, the encoded user name and password stayed in the idea. Words like `Basic authentication` are left alone (#346, #395 by @jay23606).
 - README: the example night shows the start line `run` prints today, `23:41 → 07:30 (7h 49m) · 90m/run · max 6 tasks · results in ... · Ctrl-C stops and still writes the report`, and the time left on the `▸ grilling` line. Before, it showed `until Wed 07:30 · results in ...` and `▸ grilling grok-adapter` (#369, #396 by @nk2271223-mech).
 - goose's sessions are read from `$XDG_DATA_HOME/goose/sessions` when `XDG_DATA_HOME` is set, as goose keeps them there, and so are OpenCode's older `storage` files. Before, only `~/.local/share/goose/sessions` was read, so with `XDG_DATA_HOME` set no goose session was mined and `ideas` did not list goose (#380, #397 by @JuanMCanchala).

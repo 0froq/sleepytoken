@@ -11,7 +11,6 @@ pub const COMMON_PATTERNS: &[&str] = &[
     r"(?i)exceeded your current quota",
     r"(?i)resource_exhausted",
     r"(?i)too many requests",
-    r"(?i)out of (?:credits|tokens|usage)",
     r"(?i)(?:weekly|daily|monthly) limit",
     r"(?i)\b(?:(?:error|status|code|http)(?:\s+code)?\W{0,3}|http/[\d.]+\s+)429\b",
 ];
@@ -41,11 +40,32 @@ impl Matcher {
     }
 
     pub fn hit(&self, tail: &str, exit: ExitStatus, total_len: u64) -> bool {
+        const WINDOW_BYTES: usize = 3000;
+        const SUBJECT_CONTEXT_BYTES: usize = 32;
+        static ACCOUNT_EXHAUSTION: OnceLock<Option<Regex>> = OnceLock::new();
+
         if exit == ExitStatus::Ok && total_len > 4096 {
             return false;
         }
-        let window = last_chars(tail, 3000);
-        self.patterns.iter().any(|re| re.is_match(window))
+        let window = last_chars(tail, WINDOW_BYTES);
+        if self.patterns.iter().any(|re| re.is_match(window)) {
+            return true;
+        }
+
+        // The subject may cross the cutoff. The exhaustion phrase must start inside the window.
+        let context = last_chars(tail, WINDOW_BYTES + SUBJECT_CONTEXT_BYTES);
+        let window_start = context.len() - window.len();
+        re(
+            &ACCOUNT_EXHAUSTION,
+            r"(?i)\b(?:you(?:['’]re| are(?: all)?|['’]ve run| have run| ran)|your (?:account|workspace) is) (out of (?:credits|tokens|usage))\b",
+        )
+        .is_some_and(|pattern| {
+            pattern.captures_iter(context).any(|captures| {
+                captures
+                    .get(1)
+                    .is_some_and(|phrase| phrase.start() >= window_start)
+            })
+        })
     }
 }
 
@@ -277,13 +297,63 @@ mod tests {
         assert!(m.hit("Error: 429 Too Many Requests", ExitStatus::Failed, 30));
         assert!(m.hit("You've hit your monthly spend limit · your Fable limit resets Nov 25 at 9am (Europe/Istanbul). Switch to another model to continue.", ExitStatus::Failed, 120));
         assert!(!m.hit("all done", ExitStatus::Failed, 8));
-        let reply = "Added a usage limit to each API key. Tests pass.";
-        assert!(!m.hit(reply, ExitStatus::Ok, reply.len() as u64));
+        for reply in [
+            "Added a usage limit to each API key. Tests pass.",
+            "Show a banner when the team is out of credits. Tests pass.",
+            "The workspace is out of credits.",
+            "The editor no longer runs out of tokens on long files. Tests pass.",
+            "You are out of tokenstore keys.",
+        ] {
+            assert!(!m.hit(reply, ExitStatus::Ok, reply.len() as u64), "{reply}");
+        }
+        for (text, exit) in [
+            ("You're out of credits.", ExitStatus::Failed),
+            ("You’re out of credits.", ExitStatus::Failed),
+            ("Your account is out of credits.", ExitStatus::Failed),
+            ("Your workspace is out of credits.", ExitStatus::Failed),
+            ("You are all out of credits.", ExitStatus::Failed),
+            (
+                "You have run out of usage for this month.",
+                ExitStatus::Failed,
+            ),
+            ("You've run out of tokens.", ExitStatus::Ok),
+            ("You’ve run out of tokens.", ExitStatus::Ok),
+        ] {
+            assert!(m.hit(text, exit, text.len() as u64), "{text}");
+        }
         let long = format!(
             "{}\nadded a rate limiter, fixed usage limit docs",
             "x".repeat(5000)
         );
         assert!(!m.hit(&long, ExitStatus::Ok, long.len() as u64));
+    }
+
+    #[test]
+    fn account_exhaustion_can_start_before_the_match_window() {
+        let m = Matcher::new(&[]);
+        let padding = "x".repeat(3000 - "out of credits.\n".len());
+        for warning in [
+            "You're out of credits.",
+            "You’re out of credits.",
+            "Your account is out of credits.",
+            "Your workspace is out of credits.",
+            "You are all out of credits.",
+        ] {
+            let reply = format!("{warning}\n{padding}");
+            assert!(
+                m.hit(&reply, ExitStatus::Failed, reply.len() as u64),
+                "{warning}"
+            );
+
+            let older = format!("{reply}x");
+            assert!(
+                !m.hit(&older, ExitStatus::Failed, older.len() as u64),
+                "{warning}"
+            );
+        }
+
+        let reply = format!("The team is out of credits.\n{padding}");
+        assert!(!m.hit(&reply, ExitStatus::Failed, reply.len() as u64));
     }
 
     #[test]
