@@ -277,7 +277,7 @@ pub fn write(
         s.push('\n');
         match (&t.branch, &t.repo) {
             (Some(b), Some(repo)) => s.push_str(&format!(
-                "Keep: `git -C {repo} log {b}` and merge it yourself · Continue: `sleepytoken pin \"continue {dir}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
+                "Keep: `git -C {repo} log {b}` and merge it yourself (its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge) · Continue: `sleepytoken pin \"continue {dir}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
                 repo = util::shell_path(repo),
                 dir = util::shell_path(&t.dir),
             )),
@@ -645,6 +645,42 @@ mod tests {
         assert!(
             report.contains("- Worked on by: codex (1 run)\n"),
             "{report}"
+        );
+    }
+
+    #[test]
+    fn keep_line_for_a_fix_branch_says_checkpoints_skipped_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let task_dir = dir.path().join("fix-login");
+        std::fs::create_dir(&task_dir).unwrap();
+        let task = Task {
+            slug: "fix-login".into(),
+            title: "Fix login".into(),
+            kind: "fix".into(),
+            why: String::new(),
+            brief: String::new(),
+            repo: Some(dir.path().join("app")),
+            from: vec![],
+            dir: task_dir,
+            branch: Some("sleepytoken/2026-12-16-fix-login".into()),
+            status: Status::Done,
+            agents: vec!["codex".into()],
+            last_agent: None,
+            runs: 1,
+            failures: 0,
+            note: String::new(),
+            limited_by: vec![],
+        };
+        let now = Local::now();
+        write(dir.path(), &[task], &[agent_state("codex", 1, 0)], now, now).unwrap();
+        let report = std::fs::read_to_string(dir.path().join("REPORT.md")).unwrap();
+        let keep = report
+            .lines()
+            .find(|l| l.starts_with("Keep: "))
+            .expect(&report);
+        assert!(
+            keep.contains("skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge"),
+            "{keep}"
         );
     }
 

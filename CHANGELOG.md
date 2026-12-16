@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The report's `Keep` line for a fix branch says its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so you run those checks before you merge, and the README says the same. Before, nothing said the hooks were skipped (#447, #452 by @ibnaleem).
 - A Dataview task field, like `[due:: 2026-12-18]` or `(repeat:: every day)`, is dropped from the idea text. Before, it stayed in the text. Brackets that are not a field, like `[draft]`, `[[Page]]` and `(see the Foo::bar docs)`, stay (#312, #451 by @mjmajlesi).
 - Obsidian Tasks dependency fields, `🆔 beta1` and `⛔ beta1,blog_2`, and `🏁 keep` or `🏁 delete` are dropped from the idea text, like the dates. A sign with no value after it stays. Before, they stayed in the text that is ranked and sent to the picking agent (#311, #450 by @mjmajlesi).
 - Ctrl-C while the night's work is being picked stops the picker, asks no other agent to pick, and puts the pinned tasks back in the queue. Before, the Ctrl-C handler was installed only after the pick, so the picker kept running and the pins taken off the queue were lost (#444, #449 by @lumpen-mya).
