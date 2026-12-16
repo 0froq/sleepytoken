@@ -124,13 +124,11 @@ pub fn is_executable(_path: &Path) -> bool {
 }
 
 /// The program and first arguments that start `path`. npm installs a command on Windows as a
-/// `.cmd` launcher that runs `node <script>`, and Rust refuses to pass an argument with a line
-/// break to a batch file. Prompts have line breaks, so run node on the script directly.
+/// `.cmd` launcher that runs `node <script>` or, for a package that ships a native binary (like
+/// `opencode`), the `.exe` itself. Rust refuses to pass an argument with a line break to a batch
+/// file and prompts have line breaks, so start the script (with node) or the binary directly.
 pub fn launcher(path: &Path) -> Vec<String> {
-    match npm_script(path) {
-        Some((node, script)) => vec![node.display().to_string(), script.display().to_string()],
-        None => vec![path.display().to_string()],
-    }
+    npm_launch(path).unwrap_or_else(|| vec![path.display().to_string()])
 }
 
 /// The lines of the `.cmd` launcher npm writes (cmd-shim), other than the one that starts node.
@@ -151,9 +149,11 @@ const NPM_SHIM_LINES: &[&str] = &[
     ")",
 ];
 
-/// The script an npm launcher runs. Only a launcher that is npm's template line for line, starting
-/// the script with no node options, is taken: anything else may set up something node needs.
-fn npm_script(path: &Path) -> Option<(PathBuf, PathBuf)> {
+/// What an npm launcher starts, as the program and its first arguments: node with a script, or a
+/// native binary. Only a launcher that is npm's template line for line, starting the script with
+/// no node options (or the binary with no setup), is taken: anything else may set up something
+/// the program needs.
+fn npm_launch(path: &Path) -> Option<Vec<String>> {
     static LAUNCH: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
     let is_cmd = path
         .extension()
@@ -166,29 +166,34 @@ fn npm_script(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let launch = LAUNCH
         .get_or_init(|| {
             regex::Regex::new(
-                r#"(?i)^endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%"\s+"%dp0%\\([^"%]+\.[cm]?js)"\s+%\*$"#,
+                r#"(?i)^(?:endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%"\s+"%dp0%\\(?P<js>[^"%]+\.[cm]?js)"|"%dp0%\\(?P<exe>[^"%]+\.exe)")\s+%\*$"#,
             )
             .ok()
         })
         .as_ref()?;
-    let mut rel = None;
+    let mut found = None;
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(caps) = launch.captures(line) {
-            if rel.is_some() {
+            if found.is_some() {
                 return None;
             }
-            rel = Some(caps.get(1)?.as_str());
+            let script = caps.name("js");
+            found = Some((script.is_some(), script.or(caps.name("exe"))?.as_str()));
         } else if !NPM_SHIM_LINES.iter().any(|t| t.eq_ignore_ascii_case(line)) {
             return None;
         }
     }
+    let (is_script, rel) = found?;
     let dir = path.parent()?;
-    let script = rel?
+    let target = rel
         .split('\\')
         .filter(|part| !part.is_empty())
         .fold(dir.to_path_buf(), |p, part| p.join(part));
-    if !script.is_file() {
+    if !target.is_file() {
         return None;
+    }
+    if !is_script {
+        return Some(vec![target.display().to_string()]);
     }
     let local = dir.join("node.exe");
     let node = if local.is_file() {
@@ -196,7 +201,10 @@ fn npm_script(path: &Path) -> Option<(PathBuf, PathBuf)> {
     } else {
         which("node")?
     };
-    Some((node, script))
+    Some(vec![
+        node.display().to_string(),
+        target.display().to_string(),
+    ])
 }
 
 /// The `.cmd` launcher npm writes for a script at `rel` (backslashes) under its folder.
@@ -549,6 +557,35 @@ mod tests {
             shim.replace("SETLOCAL", "SETLOCAL\r\nSET AGENT_MODE=required"),
             "@echo off\r\nnode \"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n"
                 .to_string(),
+        ];
+        for text in cases {
+            std::fs::write(&cmd, &text).unwrap();
+            assert_eq!(launcher(&cmd), [cmd.display().to_string()], "{text}");
+        }
+    }
+
+    // A package that ships a native binary (opencode) gets a launcher that starts the `.exe`, not
+    // node. The agent must still be started directly, or a multi-line prompt cannot reach it.
+    #[test]
+    fn npm_cmd_launchers_run_a_native_binary_directly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let exe = ["node_modules", "opencode-ai", "bin", "opencode.exe"]
+            .iter()
+            .fold(dir.to_path_buf(), |p, part| p.join(part));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\n\
+                    SETLOCAL\r\nCALL :find_dp0\r\n\r\n\
+                    \"%dp0%\\node_modules\\opencode-ai\\bin\\opencode.exe\"   %*\r\n";
+        let cmd = dir.join("opencode.cmd");
+        std::fs::write(&cmd, shim).unwrap();
+        assert_eq!(launcher(&cmd), [exe.display().to_string()]);
+
+        // A launcher that sets something up first, or whose binary is missing, stays a .cmd.
+        let cases = [
+            shim.replace("SETLOCAL", "SETLOCAL\r\nSET AGENT_MODE=required"),
+            shim.replace("opencode.exe", "missing.exe"),
         ];
         for text in cases {
             std::fs::write(&cmd, &text).unwrap();
