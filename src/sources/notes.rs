@@ -240,6 +240,9 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
+                if super::org::is_archive_dir(e) {
+                    return false;
+                }
                 // Exclusions apply to where a link points, not only to its spelling:
                 // `alias -> Templates` (or a hidden folder, `node_modules`, Logseq's
                 // internal folder) must not smuggle excluded notes back in.
@@ -772,6 +775,56 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!((items.len(), files), (1, 1));
         assert_eq!(items[0].location, format!("{}:1", util::tilde(&page)));
+    }
+
+    #[test]
+    fn archive_folders_below_a_notes_folder_are_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        std::fs::create_dir_all(notes.join("Archive").join("2025")).unwrap();
+        std::fs::create_dir_all(notes.join("archives")).unwrap();
+        std::fs::create_dir_all(notes.join("Archived")).unwrap();
+        std::fs::write(
+            notes.join("todo.md"),
+            "- [ ] Write the release notes for the beta\n",
+        )
+        .unwrap();
+        std::fs::write(
+            notes.join("Archive").join("2025").join("blog.md"),
+            "- [ ] Port the old blog to Jekyll\n",
+        )
+        .unwrap();
+        std::fs::write(
+            notes.join("archives").join("wiki.md"),
+            "- [ ] Port the old wiki to Markdown\n",
+        )
+        .unwrap();
+        // Only the exact names are archive folders.
+        std::fs::write(
+            notes.join("Archived").join("kept.md"),
+            "- [ ] Sort the photo library by year\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.markdown.push(notes.display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        let text = format!("{items:?}");
+        assert_eq!((items.len(), files), (2, 2), "{text}");
+        assert!(text.contains("release notes"), "{text}");
+        assert!(
+            !text.contains("old blog") && !text.contains("old wiki"),
+            "{text}"
+        );
+
+        // A folder listed in `sources.markdown` is read even when it is named `Archive`.
+        let mut cfg = Config::default();
+        cfg.sources
+            .markdown
+            .push(notes.join("Archive").display().to_string());
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(format!("{items:?}").contains("old blog"));
     }
 
     #[test]

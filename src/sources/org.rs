@@ -734,6 +734,15 @@ fn is_archive(p: &Path) -> bool {
     })
 }
 
+/// A folder named `archive` or `archives`, in any case, below the folder being walked.
+pub(super) fn is_archive_dir(e: &walkdir::DirEntry) -> bool {
+    e.depth() > 0
+        && e.file_type().is_dir()
+        && ["archive", "archives"]
+            .iter()
+            .any(|a| e.file_name().to_string_lossy().eq_ignore_ascii_case(a))
+}
+
 /// Every regular `.org` file under the org folders (a folder may also be a single file).
 pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
     let mut files = Vec::new();
@@ -758,15 +767,10 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
                 {
                     return false;
                 }
-                let archive_dir = e.depth() > 0
-                    && e.file_type().is_dir()
-                    && ["archive", "archives"]
-                        .iter()
-                        .any(|a| name.eq_ignore_ascii_case(a));
                 if (name.starts_with('.') && e.depth() > 0)
                     || name == "node_modules"
                     || name == "target"
-                    || archive_dir
+                    || is_archive_dir(e)
                 {
                     return false;
                 }
