@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An Org checkbox struck through whole, like `- [ ] +Rewrite the scheduler in Go+`, is not an idea, like a struck Markdown item. Before, it was read as an idea. A `+` in normal text, like `C++` or `Go+`, stays (#345, #440 by @jay23606).
 - `sleepytoken config` marks `daily_requests` on an agent other than Gemini, like `500 requests/day (not used: only gemini reads it)`. Before, it showed as set on Codex or Claude, though only Gemini reads it (#318, #438 by @kanalia7355).
 - `sleepytoken config` marks a `picker` turned off in the config as `(disabled, not used)` and one that is not installed as `(not installed, not used)`. Before, a disabled picker was called an unknown agent, and a missing one got no note (#315, #437 by @kanalia7355).
 - Notes in the Templater plugin's templates folder, from `templates_folder` in its settings, are skipped, like the core Templates folder, both in the walked vault and in vaults found below it. Before, they were read as ideas, `<% tp.file.title %>` included (#313, #436 by @kanalia7355).
