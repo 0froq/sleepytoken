@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken config` marks a `reserve_percent` on an agent that reports no percent left, like `reserve 20% (not used: claude reports no percent left)`. Before, it showed `reserve 20%` though nothing was held back. Codex, `agy`, and Gemini with `daily_requests` show it as before (#317, #434 by @kanalia7355).
 - The template named in a vault's `.obsidian/daily-notes.json` is skipped, also when it sits outside the Templates folder, its name differs in case, or the vault is found below the walked folder. Before, it was read as ideas, `{{title}}` included (#323, #432 by @kanalia7355).
 - `sleepytoken config` marks a custom agent whose command is not found, like `custom command (my-agnet not found)`. Before, it showed just `custom command`, though the agent never ran (#321, #431 by @kanalia7355).
 - A linked folder inside a notes folder is walked, as the Org source does. A folder or note reached under two names is read once, a link back up the tree does not loop, and a link into a skipped folder, like `Templates`, `node_modules` or Logseq's `logseq`, does not bring its notes back. Before, a linked folder was never read (#314, #430 by @kanalia7355).
