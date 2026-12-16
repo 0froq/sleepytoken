@@ -49,6 +49,29 @@ fn a_missing_night_folder_is_reported_as_missing() {
     }
 }
 
+/// Before the first night the out folder does not exist either; `report` and `replay` say no
+/// night has run yet instead of printing the OS error and the full path (issue #511).
+#[test]
+fn a_missing_out_folder_reads_as_no_night_yet() {
+    let tmp = tempfile::tempdir().unwrap();
+    for cmd in ["report", "replay"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+            .env("SLEEPYTOKEN_HOME", tmp.path().join("state"))
+            .env("HOME", tmp.path())
+            .env("NO_COLOR", "1")
+            .arg(cmd)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{cmd}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("no night has run yet"),
+            "{cmd} stderr: {stderr}"
+        );
+        assert!(!stderr.contains("os error"), "{cmd} stderr: {stderr}");
+    }
+}
+
 /// A night folder that exists keeps the messages about a night that may still be running.
 #[test]
 fn an_existing_night_folder_keeps_the_running_messages() {

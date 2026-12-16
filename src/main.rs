@@ -160,6 +160,10 @@ fn latest_night(cfg: &config::Config, given: Option<PathBuf>) -> Result<PathBuf>
         return Ok(p);
     }
     let out = cfg.out_dir();
+    // Before the first night the out folder does not exist; that reads the same as an empty one.
+    if !out.is_dir() {
+        bail!("no night has run yet");
+    }
     let mut nights: Vec<PathBuf> = std::fs::read_dir(&out)
         .with_context(|| format!("no nights in {}", out.display()))?
         .flatten()
