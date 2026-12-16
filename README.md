@@ -237,7 +237,7 @@ reserve_percent = 20            # keep 20% for the morning (agents with usage; 0
 [agents.mine]                   # any other agent
 command = ["my-agent", "--yes", "{prompt}"]
 limit_patterns = ["(?mR)^Billing account balance exhausted$"]
-sessions = ["~/.my-agent/sessions"]  # replaces the built-in folders (.jsonl, .json, .zst)
+sessions = ["~/.my-agent/sessions"]  # replaces the built-in folders (.jsonl, .json, .zst); [] keeps them
 ```
 
 sleepytoken keeps these files in `~/.sleepytoken`:

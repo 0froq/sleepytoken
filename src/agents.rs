@@ -355,7 +355,8 @@ fn apply(agent: &mut Agent, over: &AgentOverride) {
             .limit_patterns
             .extend(p.iter().filter(|pat| !pat.trim().is_empty()).cloned());
     }
-    if let Some(dirs) = &over.sessions {
+    // `sessions = []` names no folders: a built-in agent keeps its own, a custom one has none.
+    if let Some(dirs) = over.sessions.as_ref().filter(|dirs| !dirs.is_empty()) {
         agent.sessions = dirs
             .iter()
             .map(|d| SessionDir {
@@ -434,12 +435,15 @@ mod tests {
     #[test]
     fn an_empty_command_keeps_a_builtin_agents_own() {
         let cfg: Config = toml::from_str(
-            "[agents.codex]\ncommand = []\nreserve_percent = 20\n[agents.mine]\ncommand = []\n",
+            "[agents.codex]\ncommand = []\nsessions = []\nreserve_percent = 20\n[agents.mine]\ncommand = []\nsessions = []\n",
         )
         .unwrap();
         let agents = all(&cfg);
         let codex = agents.iter().find(|a| a.name == "codex").unwrap();
         assert_eq!(codex.command.first().map(String::as_str), Some("codex"));
+        // `sessions = []` names no folders: a built-in agent keeps its own too.
+        assert_eq!(codex.sessions.len(), 1);
+        assert_eq!(codex.sessions[0].dir, "~/.codex/sessions");
         assert_eq!(codex.reserve_percent, Some(20.0));
         // A custom agent with nothing to run is still left out.
         assert!(agents.iter().all(|a| a.name != "mine"));

@@ -538,10 +538,12 @@ fn format_show_with(
                     }
                 }
             }
-            if let Some(sessions) = &over.sessions
-                && !sessions.is_empty()
-            {
-                notes.push(format!("sessions: {}", found(sessions)));
+            match over.sessions.as_deref() {
+                Some([]) if agents::is_builtin(name) => {
+                    notes.push("empty sessions, the default is used".to_string());
+                }
+                Some([]) | None => {}
+                Some(sessions) => notes.push(format!("sessions: {}", found(sessions))),
             }
             let mut invalid_patterns = Vec::new();
             let mut empty_pattern = false;
@@ -984,12 +986,12 @@ sessions = [{:?}, {:?}]
                 .unwrap()
                 .contains("opencode:")
         );
-        // `sessions = []` turns the agent's sessions off, so its databases are not named.
-        let off: Config = toml::from_str("[agents.opencode]\nsessions = []\n").unwrap();
+        // `sessions = []` keeps the agent's own folders, so its databases are still named.
+        let empty: Config = toml::from_str("[agents.opencode]\nsessions = []\n").unwrap();
         assert!(
-            !format_show_with(&off, None, &found)
+            format_show_with(&empty, None, &found)
                 .unwrap()
-                .contains("opencode:")
+                .contains("opencode: /data/opencode.db")
         );
     }
 
@@ -1114,6 +1116,33 @@ daily_requests = 1000
         assert!(line("codex").ends_with("reserve 20%"), "{out}");
         assert!(line("agy").ends_with("reserve 20%"), "{out}");
         assert!(line("gemini").ends_with("reserve 20%"), "{out}");
+    }
+
+    #[test]
+    fn format_show_notes_empty_sessions_of_a_builtin_agent() {
+        let cfg: Config = toml::from_str(
+            r#"
+[agents.codex]
+sessions = []
+[agents.mine]
+command = ["mine", "{prompt}"]
+sessions = []
+"#,
+        )
+        .unwrap();
+        let out = ui::shown(&show(&cfg, None).unwrap());
+        let line = |name: &str| {
+            out.lines()
+                .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name} line in {out}"))
+                .to_string()
+        };
+        assert!(
+            line("codex").ends_with("empty sessions, the default is used"),
+            "{out}"
+        );
+        // A custom agent has no default folders: nothing to note.
+        assert!(!line("mine").contains("empty sessions"), "{out}");
     }
 
     #[test]
