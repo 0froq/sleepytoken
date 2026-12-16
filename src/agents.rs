@@ -88,7 +88,7 @@ const BUILTINS: &[Builtin] = &[
         name: "gemini",
         command: &["gemini", "--approval-mode", "yolo", "{prompt}"],
         limits: &[
-            r"(?i)(?:quota (?:limit|reached)|out of quota|insufficient quota)",
+            r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
             r"(?i)RESOURCE_EXHAUSTED",
         ],
         // `.jsonl` since Gemini CLI writes one record per line; `.json` before that.
@@ -109,7 +109,7 @@ const BUILTINS: &[Builtin] = &[
             r#"{"enableTerminalSandbox":true,"toolPermission":"proceed-in-sandbox","permissions":{"deny":["command(git push)","command(gh)","command(npm publish)","command(cargo publish)"]}}"#,
         ],
         limits: &[
-            r"(?i)(?:quota (?:limit|reached)|out of quota|insufficient quota)",
+            r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
             r"(?i)RESOURCE_EXHAUSTED",
             r"(?i)(?:5-hour|five[- ]hour) limit",
         ],
@@ -187,7 +187,9 @@ const BUILTINS: &[Builtin] = &[
     Builtin {
         name: "qwen",
         command: &["qwen", "--yolo", "{prompt}"],
-        limits: &[r"(?i)(?:quota (?:limit|reached)|out of quota|insufficient quota)"],
+        limits: &[
+            r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
+        ],
         // Current Qwen Code writes `projects/<project>/chats/<session>.jsonl`; older versions
         // wrote `tmp/<hash>/chats/*.json`, as Gemini CLI did.
         sessions: &[
@@ -613,6 +615,18 @@ command = ["/bin/echo"]
                     crate::limits::ExitStatus::Ok,
                     60,
                 ),
+                "{name}"
+            );
+            assert!(
+                !matcher.hit(
+                    "Added a quota limit to the upload form. Tests pass.",
+                    crate::limits::ExitStatus::Ok,
+                    52,
+                ),
+                "{name}"
+            );
+            assert!(
+                matcher.hit("Quota limit reached", crate::limits::ExitStatus::Failed, 19),
                 "{name}"
             );
             assert!(
