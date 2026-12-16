@@ -127,6 +127,23 @@ fn pick_failure(outcome: &Outcome) -> String {
     }
 }
 
+/// The night's mining line: the source names go in brackets only when there are some, so a night
+/// with nothing reads `read 0 sources · 0 snippets → 0 ideas`, not `read 0 sources () · ...`.
+fn mining_line(source_names: &[String], snippets: usize, ideas: usize) -> String {
+    let names = if source_names.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", source_names.join(", "))
+    };
+    format!(
+        "read {}{} · {} → {}",
+        report::count(source_names.len(), "source", "sources"),
+        names,
+        report::count(snippets, "snippet", "snippets"),
+        report::count(ideas, "idea", "ideas")
+    )
+}
+
 /// When a limit lifts, for the night's log: a clock time on the same day, and with its day
 /// otherwise, so a weekly window that resets on Wednesday reads `Wed 09:00`, not `09:00`.
 fn clock(at: DateTime<Local>, now: DateTime<Local>) -> String {
@@ -327,13 +344,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         "mined",
         "",
         "",
-        &format!(
-            "read {} ({}) · {} → {}",
-            report::count(source_names.len(), "source", "sources"),
-            source_names.join(", "),
-            report::count(snippets, "snippet", "snippets"),
-            report::count(candidates.len(), "idea", "ideas")
-        ),
+        &mining_line(&source_names, snippets, candidates.len()),
     );
 
     let Some(night) = night else {
@@ -1059,6 +1070,28 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mining_line_leaves_out_brackets_when_no_source_gave_anything() {
+        assert_eq!(
+            mining_line(&[], 0, 0),
+            "read 0 sources · 0 snippets → 0 ideas"
+        );
+    }
+
+    #[test]
+    fn the_mining_line_names_the_sources_that_gave_something() {
+        let one = vec!["markdown notes".to_string()];
+        assert_eq!(
+            mining_line(&one, 1, 1),
+            "read 1 source (markdown notes) · 1 snippet → 1 idea"
+        );
+        let two = vec!["markdown notes".to_string(), "TODO comments".to_string()];
+        assert_eq!(
+            mining_line(&two, 5, 3),
+            "read 2 sources (markdown notes, TODO comments) · 5 snippets → 3 ideas"
+        );
+    }
 
     #[test]
     fn dry_run_lists_the_prompt_then_the_pins_once() {
