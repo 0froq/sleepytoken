@@ -483,12 +483,24 @@ fn format_show_with(
             if let Some(r) = over.reserve_percent {
                 notes.push(format!("reserve {r}%"));
             }
+            // A command that cannot be found never runs, so mark it like a missing folder
+            // (#321): `agents::all` already leaves such an agent's `path` empty.
+            let mut command_not_found = None;
             match over.command.as_deref() {
                 Some([]) if agents::is_builtin(name) => {
                     notes.push("empty command, the default is used".to_string());
                 }
                 Some([]) | None => {}
-                Some(_) => notes.push("custom command".to_string()),
+                Some(cmd) => {
+                    notes.push("custom command".to_string());
+                    if agents
+                        .iter()
+                        .find(|a| &a.name == name)
+                        .is_some_and(|a| a.path.is_none())
+                    {
+                        command_not_found = cmd.first().cloned();
+                    }
+                }
             }
             if let Some(sessions) = &over.sessions
                 && !sessions.is_empty()
@@ -517,6 +529,9 @@ fn format_show_with(
             let mut shown = Vec::new();
             if !notes.is_empty() {
                 shown.push(ui::dim(&notes.join(" · ")));
+            }
+            if let Some(bin) = command_not_found {
+                shown.push(ui::amber(&format!("({bin} not found)")));
             }
             for pat in invalid_patterns {
                 shown.push(ui::amber(&format!("(not a valid regex: {pat})")));
@@ -850,7 +865,45 @@ command = ["my-agent", "--prompt", "{prompt}"]
             "{out}"
         );
         assert!(line("gemini").ends_with("reserve 10%"), "{out}");
-        assert!(line("my-agent").ends_with("custom command"), "{out}");
+        // Whether `my-agent` is on this machine's PATH decides the not-found note (#321),
+        // which the next test checks with paths it controls.
+        assert!(line("my-agent").contains("custom command"), "{out}");
+        assert!(!line("my-agent").contains("unknown agent"), "{out}");
+    }
+
+    #[test]
+    fn format_show_marks_a_custom_command_that_is_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("my-agent");
+        std::fs::write(&exe, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let missing = tmp.path().join("my-agnet");
+        let mut cfg = Config::default();
+        for (name, bin) in [("mine", &missing), ("found", &exe)] {
+            cfg.agents.insert(
+                name.to_string(),
+                crate::config::AgentOverride {
+                    command: Some(vec![bin.display().to_string(), "{prompt}".to_string()]),
+                    ..Default::default()
+                },
+            );
+        }
+        let out = ui::shown(&show(&cfg, None).unwrap());
+        let line = |name: &str| {
+            out.lines()
+                .find(|l| l.trim_start().starts_with(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("no {name} line in {out}"))
+                .to_string()
+        };
+        assert!(
+            line("mine").ends_with(&format!("custom command ({} not found)", missing.display())),
+            "{out}"
+        );
+        assert!(line("found").ends_with("custom command"), "{out}");
     }
 
     #[test]
