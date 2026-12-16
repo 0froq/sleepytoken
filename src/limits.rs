@@ -414,6 +414,7 @@ mod tests {
         for text in [
             "Password reset links now expire after a 1-hour limit. Tests pass.",
             "Added the 24-hour limit to the session cache.",
+            "Added a note about the Claude AI usage limit to the README. Tests pass.",
         ] {
             assert!(!m.hit(text, ExitStatus::Ok, 80), "{text}");
         }

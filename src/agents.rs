@@ -64,7 +64,7 @@ const BUILTINS: &[Builtin] = &[
             "Bash(npm publish:*)",
             "Bash(cargo publish:*)",
         ],
-        limits: &[r"(?i)claude ai usage limit"],
+        limits: &[r"(?i)claude ai usage limit reached"],
         sessions: &[("~/.claude/projects", &["jsonl"], None)],
         usage: UsageKind::Claude,
     },
