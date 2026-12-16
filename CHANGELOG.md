@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- TODO comments in a `third_party/` folder and in `.min.css` files are skipped, like `vendor/` and `.min.js`. Before, a TODO in vendored C code or minified CSS was read as an idea (#352, #414 by @mertdurukan).
 - A name with `sk-` inside a word, like `risk-assessment-checklist` or `desk-reservation-system`, stays in an idea. Before, the `sk-` key pattern matched in the middle of the word, so the idea read `ri[redacted]`. A key like `sk-abcdefghijklmnopqrstuv` is still hidden, also right after non-ASCII text or a `_` (#340, #413 by @mertdurukan).
 - An agent whose reply only mentions a daily, weekly or monthly limit, like `Added a daily limit to password reset emails. Tests pass.`, finishes its task. Before, the bare words `daily limit`, `weekly limit` and `monthly limit` counted as hitting the limit, so the agent stopped for the night and its finished task went back in the queue. Real messages, like `Your daily limit was reached` and `Monthly limit exceeded`, still stop it (#378, #398 by @sxt643).
 - An agent whose reply only mentions a daily, weekly or monthly limit, like `Added a daily limit to password reset emails. Tests pass.`, finishes its task. Before, the bare words `daily limit`, `weekly limit` and `monthly limit` counted as hitting the limit, so the agent stopped for the night and its finished task went back in the queue. Real messages, like `Your daily limit was reached` and `Monthly limit exceeded`, still stop it (#378, #398 by @sxt643).

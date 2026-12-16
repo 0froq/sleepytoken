@@ -150,7 +150,9 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
             };
             if file.contains("node_modules")
                 || file.contains("vendor/")
+                || file.contains("third_party/")
                 || file.ends_with(".min.js")
+                || file.ends_with(".min.css")
             {
                 continue;
             }
@@ -460,6 +462,55 @@ mod tests {
             found[0].text,
             "TODO: retry the upload when the network comes back"
         );
+    }
+
+    #[test]
+    fn todos_skip_third_party_and_minified_css() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("app");
+        std::fs::create_dir_all(repo.join("third_party/zlib")).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let output = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        git(&repo, &["init"]);
+        git(&repo, &["config", "user.email", "test@example.com"]);
+        git(&repo, &["config", "user.name", "Test"]);
+        std::fs::write(
+            repo.join("third_party/zlib/inflate.c"),
+            "/* TODO: handle a truncated stream at the end of the window */\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("theme.min.css"),
+            "/* TODO: remove the legacy grid fallback for old browsers */\n",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("main.rs"),
+            "// TODO: add exponential backoff for failed webhook requests\n",
+        )
+        .unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "init"]);
+
+        let found = todos(std::slice::from_ref(&repo), 7);
+        assert_eq!(
+            found.len(),
+            1,
+            "expected only the main.rs TODO in {found:?}"
+        );
+        assert!(found[0].location.ends_with("main.rs:1"), "{found:?}");
     }
 
     #[test]
