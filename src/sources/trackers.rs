@@ -372,9 +372,11 @@ pub fn jira() -> Option<Vec<Item>> {
 
 /// An issue's title and body as one line: `Add dark mode. The toggle goes in settings`. A title
 /// that already ends a sentence (`Why does login hang?`) gets no second mark, and an issue with no
-/// body is its title alone.
+/// body is its title alone. HTML comments in the body, like an issue template's hints, are not
+/// part of the idea.
 fn title_and_body(title: &str, body: &str) -> String {
     let title = title.trim();
+    let body = without_html_comments(body);
     let body = body.trim();
     if body.is_empty() {
         title.to_string()
@@ -385,6 +387,23 @@ fn title_and_body(title: &str, body: &str) -> String {
     } else {
         format!("{title}. {body}")
     }
+}
+
+/// `text` without its `<!-- ... -->` comments, which may span lines. A comment never closed runs
+/// to the end, as in Markdown. (Not `sources::outside_comments`: it also drops `%% ... %%`, which
+/// is plain text in an issue.)
+fn without_html_comments(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("<!--") {
+        out.push_str(&rest[..at]);
+        match rest[at + 4..].find("-->") {
+            Some(end) => rest = &rest[at + 4 + end + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn base64(input: &[u8]) -> String {
@@ -578,6 +597,32 @@ mod tests {
         );
         assert_eq!(title_and_body("Add dark mode", "  \n"), "Add dark mode");
         assert_eq!(title_and_body("", "Only on Safari"), "Only on Safari");
+        // Issue-template hints are hidden in the page, so they are not part of the idea.
+        let hint = "<!-- Describe the bug above this line -->";
+        assert_eq!(title_and_body("Login hangs", hint), "Login hangs");
+        assert_eq!(
+            title_and_body("Login hangs", &format!("{hint}\nOnly on Safari")),
+            "Login hangs. Only on Safari"
+        );
+        assert_eq!(
+            title_and_body(
+                "Login hangs",
+                "<!--\nSteps to\nreproduce\n-->\nOnly on Safari"
+            ),
+            "Login hangs. Only on Safari"
+        );
+        assert_eq!(
+            title_and_body("Login hangs", "Only on Safari\n<!-- Thanks! -->"),
+            "Login hangs. Only on Safari"
+        );
+        assert_eq!(
+            title_and_body("Login hangs", "Only on Safari\n<!-- never closed\nmore"),
+            "Login hangs. Only on Safari"
+        );
+        assert_eq!(
+            title_and_body("Login hangs", "<!-- never closed"),
+            "Login hangs"
+        );
     }
 
     #[test]
