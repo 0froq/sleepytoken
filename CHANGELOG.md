@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A bare `#` comment line and `: ` fixed-width lines under an Org task are no longer glued onto it. Before, `TODO: Answer the mail from the bank about the card` also carried the comment and a `: curl ...` line. Drawer lines like `:END:` are read as before (#348, #417 by @kanalia7355).
 - An Org timestamp in a heading, like `<2026-12-15 Mon 10:00>` or `[2026-12-15 Tue]`, a range or a time span included, is left out of the idea text, wherever it sits in the title. Before, it stayed in the text, as in `TODO: Call the bank about the card <2026-12-15 Mon 10:00>`. Other brackets, like `[draft]` or a link, and a date inside a link stay (#333, #416 by @kanalia7355).
 - An Org table rule, like `|------+-------|`, is left out of the note text. Before, it was glued into the text between the rows. Rows with text, like `| Pro | 19 |`, stay (#339, #415 by @kanalia7355).
 - TODO comments in a `third_party/` folder and in `.min.css` files are skipped, like `vendor/` and `.min.js`. Before, a TODO in vendored C code or minified CSS was read as an idea (#352, #414 by @mertdurukan).
