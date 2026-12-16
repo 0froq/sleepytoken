@@ -451,6 +451,8 @@ pub fn clean_text(text: &str) -> String {
         "The summarized conversation",
         "Your response above was cut off",
         "Tool loaded",
+        // Codex writes a repository's AGENTS.md into the session as a user message.
+        "# AGENTS.md instructions for ",
     ];
     if trimmed.chars().count() < 16 || noise.iter().any(|n| trimmed.starts_with(n)) {
         return String::new();
@@ -561,6 +563,7 @@ mod tests {
         let summary = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"An older reply kept in the summary."}]}"#;
         let body = [
             r#"{"type":"session_meta","payload":{"cwd":"/tmp/y","id":"1","source":"cli"}}"#.to_string(),
+            r##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /tmp/y\n\n<INSTRUCTIONS>\nUse pnpm, not npm.\n</INSTRUCTIONS>"}]}}"##.to_string(),
             r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#.to_string(),
             format!(r#"{{"type":"response_item","payload":{ask}}}"#),
             format!(r#"{{"type":"response_item","payload":{idea}}}"#),
