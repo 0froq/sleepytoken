@@ -409,7 +409,16 @@ pub fn bear() -> Option<(Vec<Item>, usize)> {
         ]),
         Duration::from_secs(20),
     )?;
-    parse_bear_rows(&out.stdout, Local::now())
+    bear_rows(out.ok, &out.stdout, Local::now())
+}
+
+/// What `sqlite3` printed, if it succeeded. A failed run (no permission, a locked database, a
+/// changed schema) prints its error on stderr and nothing on stdout, which would read as no notes.
+fn bear_rows(ok: bool, raw: &str, now: DateTime<Local>) -> Option<(Vec<Item>, usize)> {
+    if !ok {
+        return None;
+    }
+    parse_bear_rows(raw, now)
 }
 
 /// Bear notes, as `sqlite3 -json` prints them, changed in the last 120 days: the same window as
@@ -1171,7 +1180,17 @@ mod tests {
         assert_eq!(notes, 0);
         assert!(parse_bear_rows("\n", Local::now()).is_some());
         // Output that is not JSON still means the read failed.
-        assert!(parse_bear_rows("Error: no such table: ZSFNOTE", Local::now()).is_none());
+        assert!(parse_bear_rows("[{\"t\": \"cut off", Local::now()).is_none());
+    }
+
+    #[test]
+    fn bear_rows_leaves_bear_out_when_sqlite3_fails() {
+        // A failed `sqlite3` prints its error on stderr and nothing on stdout.
+        assert!(bear_rows(false, "", Local::now()).is_none());
+        // A run that succeeds with no rows is Bear with 0 notes.
+        let (items, notes) = bear_rows(true, "", Local::now()).unwrap();
+        assert!(items.is_empty());
+        assert_eq!(notes, 0);
     }
 
     #[test]
