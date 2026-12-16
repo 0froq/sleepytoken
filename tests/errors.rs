@@ -49,6 +49,73 @@ fn a_missing_night_folder_is_reported_as_missing() {
     }
 }
 
+/// A bare night folder name like `2026-12-08` resolves inside the configured `out` folder when
+/// run from another working directory (issue #523).
+#[test]
+fn report_and_replay_accept_a_bare_night_name_from_the_out_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let out_dir = tmp.path().join("out");
+    let night = out_dir.join("2026-12-08");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::create_dir_all(&night).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(
+        state.join("config.toml"),
+        format!("out = {:?}\n", out_dir.to_string_lossy()),
+    )
+    .unwrap();
+    std::fs::write(
+        night.join("REPORT.md"),
+        "# sleepytoken · night of 2026-12-08\n",
+    )
+    .unwrap();
+    std::fs::write(
+        night.join("events.jsonl"),
+        "{\"t\":\"2026-12-08T01:00:00+00:00\",\"kind\":\"agent\",\"agent\":\"fake\",\"task\":\"demo\",\"msg\":\"finished\"}\n",
+    )
+    .unwrap();
+
+    let report = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .current_dir(&elsewhere)
+        .env("SLEEPYTOKEN_HOME", &state)
+        .env("NO_COLOR", "1")
+        .args(["report", "2026-12-08"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        report.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let report_stdout = String::from_utf8_lossy(&report.stdout);
+    assert!(
+        report_stdout.contains("# sleepytoken · night of 2026-12-08"),
+        "stdout: {report_stdout}"
+    );
+
+    let replay = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .current_dir(&elsewhere)
+        .env("SLEEPYTOKEN_HOME", &state)
+        .env("NO_COLOR", "1")
+        .args(["replay", "--seconds", "0", "2026-12-08"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        replay.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    let replay_stdout = String::from_utf8_lossy(&replay.stdout);
+    assert!(
+        replay_stdout.contains("finished"),
+        "stdout: {replay_stdout}"
+    );
+}
+
 /// Before the first night the out folder does not exist either; `report` and `replay` say no
 /// night has run yet instead of printing the OS error and the full path (issue #511).
 #[test]

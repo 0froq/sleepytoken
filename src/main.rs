@@ -152,12 +152,28 @@ fn main() {
     }
 }
 
+/// A bare folder name (no path separators, not `.` or `..` or a drive/root prefix),
+/// like `2026-12-16` from `ls ~/sleepytoken`.
+fn is_bare_night_name(path: &std::path::Path) -> bool {
+    let mut components = path.components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) && !path.to_string_lossy().chars().any(std::path::is_separator)
+}
+
 fn latest_night(cfg: &config::Config, given: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(p) = given {
-        if !p.is_dir() {
-            bail!("no night folder at {}", p.display());
+        if p.is_dir() {
+            return Ok(p);
         }
-        return Ok(p);
+        if is_bare_night_name(&p) {
+            let candidate = cfg.out_dir().join(&p);
+            if candidate.is_dir() {
+                return Ok(candidate);
+            }
+        }
+        bail!("no night folder at {}", p.display());
     }
     let out = cfg.out_dir();
     // Before the first night the out folder does not exist; that reads the same as an empty one.
@@ -629,6 +645,23 @@ mod tests {
             same_pin_text("Write a haiku  about tokens"),
             same_pin_text("write a haiku about tokens")
         );
+    }
+
+    #[test]
+    fn bare_night_name_rejects_separators_and_relative_dots() {
+        use std::path::Path;
+
+        assert!(is_bare_night_name(Path::new("2026-12-16")));
+        assert!(!is_bare_night_name(Path::new("2026-12-16/")));
+        assert!(!is_bare_night_name(Path::new("./2026-12-16")));
+        assert!(!is_bare_night_name(Path::new("sleepytoken/2026-12-16")));
+        assert!(!is_bare_night_name(Path::new("/2026-12-16")));
+        assert!(!is_bare_night_name(Path::new(".")));
+        assert!(!is_bare_night_name(Path::new("..")));
+        if cfg!(windows) {
+            assert!(!is_bare_night_name(Path::new("2026-12-16\\")));
+            assert!(!is_bare_night_name(Path::new("C:2026-12-16")));
+        }
     }
 
     #[test]

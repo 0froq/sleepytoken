@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `report` and `replay` take the bare name of a night, like `report 2026-12-16`, from any folder, and look for it in the out folder. Before, the name was read as a path from the current folder, so it said `no night folder at 2026-12-16` unless you were inside the out folder (#523, #545 by @streamlocal).
 - `pin` compares the text ignoring case and repeated spaces, so `Write a haiku about tokens`, `write a haiku about tokens` and `Write a haiku  about tokens` are one pin: the second and third say `already pinned for tonight`, and the queue keeps the first spelling. `continue` folders are compared as before. Before, each was queued and the night made three tasks doing the same thing (#529, #544 by @streamlocal).
 - Copilot runs with `npm publish` and `cargo publish` denied, as Claude Code and `agy` do, and the README says so. Before, only `git push` and `gh` were denied, so only the prompt kept Copilot from publishing a package (#530, #543 by @streamlocal).
 - `sleepytoken status` lists an agent turned off in the config, like `codex` with `[agents.codex] enabled = false`, as `disabled in the config`, and `status --json` lists it with `"enabled": false` (every entry now has `enabled`). Before, it was left out of both, though `config` and `run --agents` call it disabled (#525, #542 by @tannn86).
