@@ -223,6 +223,9 @@ fn heading<'a>(line: &'a str, kw: &Keywords) -> Option<Heading<'a>> {
         tags = found;
         title.truncate(tail_start);
     }
+    // Timestamps are appointment dates, not the task; `latest_date` still reads
+    // them from the raw lines. Other brackets, such as [draft] or a link, stay.
+    let title = strip_timestamps(&title);
     // Statistics cookies such as [1/3], [50%], [/] or [%] are progress counters, not the task.
     let title = cookie_re()
         .split(&title)
@@ -237,6 +240,38 @@ fn heading<'a>(line: &'a str, kw: &Keywords) -> Option<Heading<'a>> {
         tags,
         comment,
     })
+}
+
+/// The title with active and inactive timestamps removed, wherever they sit.
+/// A range (`<a>--<b>`) loses its `--` too; a time range inside one timestamp
+/// is already part of the `date_re` match.
+fn strip_timestamps(title: &str) -> String {
+    let mut parts = Vec::new();
+    let mut last = 0;
+    let mut after_stamp = false;
+    // A date inside a link is link text, not a timestamp: [[2020-01-01]] and
+    // [[file:notes.org][2020-01-01]] keep their date.
+    let links: Vec<_> = link_re()
+        .find_iter(title)
+        .map(|m| (m.start(), m.end()))
+        .collect();
+    for m in date_re()
+        .find_iter(title)
+        .filter(|m| !links.iter().any(|&(a, b)| a <= m.start() && m.end() <= b))
+    {
+        let before = &title[last..m.start()];
+        // Only a `--` sitting between two stamps is a range connector.
+        if !(after_stamp && before.trim() == "--") && !before.trim().is_empty() {
+            parts.push(before.trim());
+        }
+        last = m.end();
+        after_stamp = true;
+    }
+    let tail = &title[last..];
+    if !tail.trim().is_empty() {
+        parts.push(tail.trim());
+    }
+    parts.join(" ")
 }
 
 /// An Org statistics cookie: `[1/3]`, `[50%]`, or the empty `[/]` and `[%]`.
@@ -1028,6 +1063,23 @@ Pro covers teams up to five people, with a trial of seven days.
                 "TODO: Plan the onboarding flow for new teams :work:",
                 "TODO: Rewrite the [draft] migration guide from the notes",
                 "(under \"Rewrite the [draft] migration guide from the notes\") TODO: Child task of a heading",
+            ]
+        );
+    }
+
+    #[test]
+    fn timestamps_leave_the_title() {
+        let body = "* TODO Call the bank about the card <{D1} Mon 10:00>\n* TODO <{D9} Tue> Renew the domain for the blog\n* TODO Review the [draft] plan [{D1} Wed] from [[file:notes.org][the notes]]\n* TODO Book the venue <{D9} Tue 10:00-12:00> for the offsite\n* TODO Hold the workshop <{D9} Tue>--<{D1} Wed> in the main hall\n* TODO Review [[2020-01-01]] before the migration\n* TODO Read [[file:notes.org][2020-01-01]] before the migration\n";
+        assert_eq!(
+            texts(&dated(body)),
+            [
+                "TODO: Call the bank about the card",
+                "TODO: Renew the domain for the blog",
+                "TODO: Review the [draft] plan from the notes",
+                "TODO: Book the venue for the offsite",
+                "TODO: Hold the workshop in the main hall",
+                "TODO: Review 2020-01-01 before the migration",
+                "TODO: Read 2020-01-01 before the migration",
             ]
         );
     }
