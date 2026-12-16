@@ -412,12 +412,24 @@ fn format_show_with(
         "jira",
     ];
     let agents = agents::all(cfg);
+    // `agents::all` leaves out agents turned off in the config, so check for those
+    // separately: they are real agents, not unknown sources (#316). A table that is
+    // neither a built-in agent nor has a command is not an agent at all.
+    let disabled_agent = |name: &str| {
+        cfg.agents.get(name).is_some_and(|over| {
+            over.enabled == Some(false)
+                && (agents::is_builtin(name)
+                    || over.command.as_ref().is_some_and(|cmd| !cmd.is_empty()))
+        })
+    };
     let marked = |names: &[String]| {
         names
             .iter()
             .map(|name| {
                 if SOURCES.contains(&name.as_str()) || agents.iter().any(|a| &a.name == name) {
                     name.clone()
+                } else if disabled_agent(name) {
+                    format!("{name} {}", ui::amber("(agent disabled)"))
                 } else {
                     format!("{name} {}", ui::amber("(unknown source)"))
                 }
@@ -855,15 +867,27 @@ daily_requests = 500
             r#"
 [agents.my-agent]
 command = ["my-agent", "--prompt", "{prompt}"]
+[agents.codex]
+enabled = false
+[agents.claude]
+enabled = false
 [sources]
-only = ["markdwon"]
+only = ["markdwon", "codex", "markdown", "my-agent"]
 skip = ["markdown", "my-agent", "claude"]
 "#,
         )
         .unwrap();
         let out = ui::shown(&show(&cfg, None).unwrap());
-        assert!(out.contains("only: markdwon (unknown source)"), "{out}");
-        assert!(out.contains("skip: markdown, my-agent, claude\n"), "{out}");
+        assert!(
+            out.contains(
+                "only: markdwon (unknown source), codex (agent disabled), markdown, my-agent"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("skip: markdown, my-agent, claude (agent disabled)\n"),
+            "{out}"
+        );
     }
 
     #[test]
