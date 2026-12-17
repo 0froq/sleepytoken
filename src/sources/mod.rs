@@ -1044,6 +1044,7 @@ fn ideas_in_lines(
                 || (comments && comment_opener(next).is_some())
                 || heading_text(next).is_some()
                 || thematic_break(next)
+                || next.starts_with('|')
                 || after_list_marker(next).is_some()
                 || logseq_property(next)
                 || logseq_planning(next)
@@ -1228,6 +1229,18 @@ mod tests {
                 "Build a tiny menu bar token meter",
                 "Record the demo video at night",
                 "Add a weekly digest of finished tasks",
+            ]
+        );
+
+        // A table row ends a task, but an inline pipe is part of the text (#480).
+        let body = "- [ ] Compare the three hosting options for the blog\n| Host | Price |\n| Fly | 5 |\n- [ ] Document how to pipe commands\n  use a | b in the shell\n  | Command | Result |\n";
+        let items = lines_with_ideas(body, "markdown", "hosting.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Compare the three hosting options for the blog",
+                "Document how to pipe commands use a | b in the shell",
             ]
         );
 
