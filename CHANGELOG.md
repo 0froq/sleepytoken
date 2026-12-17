@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Obsidian Tasks dependency lists with spaces around the commas, like `⛔ beta-1, blog_2`, are dropped whole, a Dataview value with nested brackets, like `[project:: [[Blog]]]`, is dropped to its matching bracket, and a field or sign inside a code span, like `` `[due:: tomorrow]` ``, stays as text. Before, `, blog_2` or a stray `]` stayed, and the example in the code span was dropped (#579 by @mjmajlesi).
 - `MYSQL_PWD=...`, `DB_PASS=...` and `passphrase: ...` in your notes are hidden like `password`, so a note reads `Move [redacted] out of the deploy script into the vault`. `pwd` and `pass` count only as a whole name or after `_` or `-`, so `bypass = true` and `compass: north` stay as written. Before, the value after them reached the picker as it was (#474, #577 by @JuanMCanchala).
 - README: the Agent sessions row names Grok and Droid, whose sessions are read too (#504, #569 by @qinghuanandejiangshi).
 - Org files with no `#+TODO:` line also read Logseq's `LATER`, `NOW`, `DOING`, `WAITING`, `WAIT`, `STARTED` and `IN-PROGRESS` as open and `CANCELED` and `CANCELLED` as done, Markdown notes are found up to 8 folders deep like Org files, and screenshots pasted into an issue, `<img ...>` and `![...](...)`, are dropped from the idea while other links stay. Before, those Logseq tasks were never read, a note seven folders deep was missed, and the image markup stayed in the text (#495, #496, #499, #568 by @qinghuanandejiangshi).

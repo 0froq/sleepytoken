@@ -649,7 +649,22 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         }
         let after_name = inner[name_len..].strip_prefix("::")?;
         let value = after_name.strip_prefix([' ', '\t'])?;
-        let end = value.find(close)?;
+        // The value may hold nested brackets of the same kind, like a link:
+        // `[project:: [[Blog]]]` ends at the last `]`, not the first.
+        let mut depth = 1usize;
+        let mut end = None;
+        for (i, ch) in value.char_indices() {
+            if ch == open {
+                depth += 1;
+            } else if ch == close {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+            }
+        }
+        let end = end?;
         if value[..end].trim().is_empty() {
             return None;
         }
@@ -673,8 +688,14 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             return None;
         }
         let mut rest = &rest[len..];
-        while let Some(next) = rest.strip_prefix(',').filter(|next| id_len(next) > 0) {
-            len += 1 + id_len(next);
+        // Obsidian Tasks allows spaces around the commas: `⛔ beta1, blog2`.
+        while let Some(next) = rest
+            .trim_start_matches([' ', '\t'])
+            .strip_prefix(',')
+            .map(|next| next.trim_start_matches([' ', '\t']))
+            .filter(|next| id_len(next) > 0)
+        {
+            len += rest.len() - next.len() + id_len(next);
             rest = &next[id_len(next)..];
         }
         Some(len)
@@ -704,6 +725,27 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         let after = &rest[c.len_utf8()..];
+        // A field-shaped example inside a code span is content, not metadata:
+        // "Document `[due:: tomorrow]` syntax" keeps its example.
+        if c == '`' {
+            let ticks = rest.bytes().take_while(|b| *b == b'`').count();
+            let body = &rest[ticks..];
+            let mut scan = body;
+            let mut span_len = None;
+            while let Some(i) = scan.find('`') {
+                let run = scan[i..].bytes().take_while(|b| *b == b'`').count();
+                if run == ticks {
+                    span_len = Some(ticks + (body.len() - scan.len()) + i + run);
+                    break;
+                }
+                scan = &scan[i + run..];
+            }
+            if let Some(n) = span_len {
+                kept.push_str(&rest[..n]);
+                rest = &rest[n..];
+                continue;
+            }
+        }
         let dropped = if PRIORITY_SIGNS.contains(&c) {
             Some(after_sign(after))
         } else if c == RECURRENCE_SIGN {
@@ -1875,6 +1917,15 @@ mod tests {
             without_task_signs("Email the beta testers ⛔ beta-1,blog_2 🏁 delete"),
             "Email the beta testers"
         );
+        // Spaces around the commas of a dependency list are part of the field.
+        assert_eq!(
+            without_task_signs("Email the beta testers ⛔ beta-1, blog_2"),
+            "Email the beta testers"
+        );
+        assert_eq!(
+            without_task_signs("Email the beta testers ⛔ beta-1 , blog_2 🏁 delete"),
+            "Email the beta testers"
+        );
         assert_eq!(without_task_signs("Tidy the desk 🏁 keep"), "Tidy the desk");
         // An id or done sign with no value after it stays.
         assert_eq!(without_task_signs("Write 🆔"), "Write 🆔");
@@ -1891,6 +1942,31 @@ mod tests {
         assert_eq!(
             without_task_signs("Read [draft] notes on [[Page]] (see the Foo::bar docs)"),
             "Read [draft] notes on [[Page]] (see the Foo::bar docs)"
+        );
+        // A value with nested brackets, like a link, ends at the matching close.
+        assert_eq!(
+            without_task_signs("Write the post [project:: [[Blog]]] today"),
+            "Write the post today"
+        );
+        // A field-shaped example inside a code span is content and stays.
+        assert_eq!(
+            without_task_signs("Document `[due:: tomorrow]` syntax [due:: 2026-12-18]"),
+            "Document `[due:: tomorrow]` syntax"
+        );
+        // Both formats on one line are dropped together.
+        assert_eq!(
+            without_task_signs("Ship it ⛔ beta-1, blog_2 [due:: 2026-12-18] 🏁 delete"),
+            "Ship it"
+        );
+        // A sign inside a code span is content too; the real one after it drops.
+        assert_eq!(
+            without_task_signs("Document `⛔ beta1` syntax ⛔ beta1"),
+            "Document `⛔ beta1` syntax"
+        );
+        // A sign inside a Dataview value goes with the field.
+        assert_eq!(
+            without_task_signs("Write [note:: ⛔ beta1] today"),
+            "Write today"
         );
         // The continuation line of a task is cleaned too.
         let body =
