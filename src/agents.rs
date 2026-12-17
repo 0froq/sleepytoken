@@ -89,7 +89,7 @@ const BUILTINS: &[Builtin] = &[
         command: &["gemini", "--approval-mode", "yolo", "{prompt}"],
         limits: &[
             r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
-            r"(?i)RESOURCE_EXHAUSTED",
+            r#"(?i)(?:"RESOURCE_EXHAUSTED"|RESOURCE_EXHAUSTED:)"#,
         ],
         // `.jsonl` since Gemini CLI writes one record per line; `.json` before that.
         sessions: &[("~/.gemini/tmp", &["json", "jsonl"], Some("/chats/"))],
@@ -110,7 +110,7 @@ const BUILTINS: &[Builtin] = &[
         ],
         limits: &[
             r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
-            r"(?i)RESOURCE_EXHAUSTED",
+            r#"(?i)(?:"RESOURCE_EXHAUSTED"|RESOURCE_EXHAUSTED:)"#,
             r"(?i)(?:5-hour|five[- ]hour) limit",
         ],
         sessions: &[
@@ -665,6 +665,16 @@ command = ["/bin/echo"]
                 ),
                 "{name}"
             );
+            if name != "qwen" {
+                assert!(
+                    matcher.hit(
+                        r#"{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}}"#,
+                        crate::limits::ExitStatus::Failed,
+                        58,
+                    ),
+                    "{name}"
+                );
+            }
             assert!(
                 matcher.hit(
                     "5-hour limit reached",

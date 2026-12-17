@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A successful reply that only mentions a limit no longer stops an agent for the night: `Limit reached` needs a usage word before it, like `usage limit reached`, `rate-limited` counts only as a state, `quota exceeded` only at the start of a line or after `Error:`, `RESOURCE_EXHAUSTED` only as `"RESOURCE_EXHAUSTED"` or `RESOURCE_EXHAUSTED:`, and `too many requests` and a `429` only when the run failed. Before, replies like `Rate-limited the login endpoint to 5 tries a minute. Tests pass.` put the task back in the queue (#508, #509, #519, #520, #521, #563 by @qinghuanandejiangshi).
 - A `notify_url` POST that fails or gets an error status, like a 404, prints `could not send the summary to <url>`. Before, curl ran without `--fail` and a failed POST was dropped without a word (#515, #562 by @qinghuanandejiangshi).
 - When a run stops before there is a SPEC.md, the note it leaves in NOTES.md tells the next agent to carry on with the grilling (TASK.md and GRILL.md). Before, it said `carry on with SPEC.md`, a file that did not exist yet (#513, #560 by @qinghuanandejiangshi).
 - `reserve_percent` holds back an agent that reports only its weekly window, like Codex with no 5-hour reading, using the weekly percent left. With both windows known it still goes by the 5-hour one. Before, nothing was held back (#503, #559 by @qinghuanandejiangshi).
