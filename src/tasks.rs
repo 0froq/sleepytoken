@@ -571,16 +571,21 @@ pub fn queue_items(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn take_queue() -> Vec<String> {
+/// Takes the pinned tasks off the queue, all but the ones `keep` picks from
+/// them, which stay queued in their order. Returns every pin read and the
+/// ones kept. The queue is written once, so a failed write leaves it whole.
+pub fn take_queue(keep: impl FnOnce(&[String]) -> Vec<String>) -> (Vec<String>, Vec<String>) {
     let path = queue_path();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let items = queue_items(&text);
-    if !items.is_empty()
-        && let Err(err) = std::fs::write(&path, "")
-    {
-        crate::ui::fail(&format!("failed to clear {}: {err}", path.display()));
+    let kept = keep(&items);
+    if !items.is_empty() {
+        let rest: String = kept.iter().map(|i| format!("- {i}\n")).collect();
+        if let Err(err) = std::fs::write(&path, rest) {
+            crate::ui::fail(&format!("failed to clear {}: {err}", path.display()));
+        }
     }
-    items
+    (items, kept)
 }
 
 /// Puts `items` back at the top of the queue, ahead of anything pinned since

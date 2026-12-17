@@ -161,6 +161,114 @@ fn a_run_prompt_also_pinned_runs_once() {
 
 #[cfg(unix)]
 #[test]
+fn a_night_keeps_pins_past_max_tasks() {
+    let (_tmp, root, config) = setup();
+    std::fs::write(root.join("notes/ideas.md"), "").unwrap();
+    let out_dir = root.join("nights");
+    let pins = [
+        "write a haiku about tokens",
+        "write a limerick about naps",
+        "write a sonnet about cron",
+    ];
+    for pin_text in pins {
+        let pin = sleepytoken(&root, &config)
+            .args(["pin", pin_text])
+            .output()
+            .unwrap();
+        assert!(pin.status.success());
+    }
+
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "--for",
+            "3m",
+            "--agents",
+            "steady",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tasks: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(night.join("tasks.json")).unwrap()).unwrap();
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "{stdout}");
+    assert_eq!(tasks[0]["status"], "done", "{stdout}");
+    let task = tasks[0].to_string();
+    assert!(
+        task.contains("haiku about tokens"),
+        "expected the haiku pin in task: {task}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("state/queue.md")).unwrap(),
+        "- write a limerick about naps\n- write a sonnet about cron\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pin_queued_twice_runs_once_under_max_tasks_and_one_copy_waits() {
+    let (_tmp, root, config) = setup();
+    std::fs::write(root.join("notes/ideas.md"), "").unwrap();
+    std::fs::create_dir_all(root.join("state")).unwrap();
+    std::fs::write(
+        root.join("state/queue.md"),
+        "- write a haiku about tokens\n- write a haiku about tokens\n",
+    )
+    .unwrap();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "--for",
+            "3m",
+            "--agents",
+            "steady",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tasks: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(night.join("tasks.json")).unwrap()).unwrap();
+    assert_eq!(tasks.as_array().unwrap().len(), 1, "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("state/queue.md")).unwrap(),
+        "- write a haiku about tokens\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_night_hands_work_over_when_an_agent_hits_its_limit() {
     let (_tmp, root, config) = setup();
     let out_dir = root.join("nights");
