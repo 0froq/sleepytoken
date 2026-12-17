@@ -1301,6 +1301,28 @@ mod tests {
     }
 
     #[test]
+    fn bear_notes_keep_double_percent_as_text() {
+        let now = Local.with_ymd_and_hms(2026, 12, 12, 12, 0, 0).unwrap();
+        let json = serde_json::json!([{
+            "t": "Windows scripts",
+            "b": "# Windows scripts\n- [ ] Rename the photos with for %%f in (*.jpg) in the batch file\n- [ ] Port the backup script from batch to PowerShell\n- [ ] Add a log file to the nightly backup job",
+            "m": (now.timestamp() - 978_307_200) as f64
+        }])
+        .to_string();
+        let (items, notes) = parse_bear_rows(&json, now).unwrap();
+        assert_eq!(notes, 1);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Windows scripts\") Rename the photos with for %%f in (*.jpg) in the batch file",
+                "(under \"Windows scripts\") Port the backup script from batch to PowerShell",
+                "(under \"Windows scripts\") Add a log file to the nightly backup job",
+            ]
+        );
+    }
+
+    #[test]
     fn parse_apple_reminders_keeps_ideas_and_skips_past_week_chores() {
         let now = Local.with_ymd_and_hms(2026, 12, 9, 12, 0, 0).unwrap();
         let three_days_ago = (now - chrono::Duration::days(3)).to_rfc3339();

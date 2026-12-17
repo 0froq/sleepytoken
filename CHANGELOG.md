@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Markdown notes: a bare `Next steps:` or `**TODO:**` line is not an idea, an idea written as a heading, like `## Idea: ...` or `### TODO: ...`, is read as one, a list under a subheading of an ideas heading, like `### Kite` under `## Ideas`, is read until a heading at the same level as `## Ideas`, `%%` in a Bear note is text, and an Obsidian Reminder date, like `(@2026-12-18 10:00)`, is dropped from the idea text. Before, the bare labels were ideas and the Reminder date stayed in the text, while the heading ideas, those lists and a Bear note after its `%%` were never read (#493, #494, #497, #498, #500, #567 by @qinghuanandejiangshi).
 - A NOTES.md that sleepytoken starts itself begins with its `## Saved by sleepytoken` heading, so the report quotes it. Before, it began with an empty line, which the report quoted as `> ` (#514, #566 by @qinghuanandejiangshi).
 - `run --dry-run` with no ideas prints `No ideas found (dry run, no agent was started).` Before, it ended with an empty `Top ideas tonight` heading (#506, #565 by @qinghuanandejiangshi).
 - `run --reserve 20` shows `reserve 20%` in the start line only when an agent tonight keeps a reserve. Before, it was shown also when no agent here reports a percent left, so nothing was held back (#522, #564 by @qinghuanandejiangshi).

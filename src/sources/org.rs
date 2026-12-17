@@ -703,7 +703,7 @@ fn checkbox_lines(
                 let Some(text) = plain_idea(raw) else {
                     continue;
                 };
-                if struck_whole(text) {
+                if struck_whole(text) || ideas::bare_label(text) {
                     continue;
                 }
                 (text, 2.5)
