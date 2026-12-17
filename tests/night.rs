@@ -633,6 +633,38 @@ reserve_percent = 20
     assert!(events.contains("reserve 20%"), "{events}");
 }
 
+#[test]
+fn start_line_omits_reserve_when_no_agent_supports_it() {
+    let (_tmp, root, config) = setup();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "--dry-run",
+            "--for",
+            "3m",
+            "--reserve",
+            "20",
+            "--agents",
+            "sleepy",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let start_line = stdout
+        .lines()
+        .find(|l| l.contains("dry run"))
+        .expect(&stdout);
+    assert!(!start_line.contains("reserve 20%"), "{start_line}");
+}
+
 #[cfg(unix)]
 #[test]
 fn finished_ideas_are_remembered_until_task_folder_is_discarded() {

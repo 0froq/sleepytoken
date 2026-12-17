@@ -100,6 +100,11 @@ fn sleep_until(when: DateTime<Local>) {
     }
 }
 
+fn supports_reserve(agent: &Agent) -> bool {
+    matches!(agent.usage, UsageKind::Codex | UsageKind::Agy)
+        || (agent.usage == UsageKind::Gemini && agent.daily_requests.is_some())
+}
+
 fn reserve_hit(agent: &Agent, usage: &Usage) -> Option<(f64, f64)> {
     let reserve = agent.reserve_percent.filter(|r| *r > 0.0)?;
     let left = usage.left_percent.or(usage.weekly_left_percent)?;
@@ -295,7 +300,10 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         let log = Log::open(&dir.join("events.jsonl"));
         (Some(dir), log)
     };
-    let summary_sched = sched.summary_line(start, opts.max_tasks, opts.reserve_override);
+    let shown_reserve = opts
+        .reserve_override
+        .filter(|_| runnable.iter().any(supports_reserve));
+    let summary_sched = sched.summary_line(start, opts.max_tasks, shown_reserve);
     let message = match &night {
         Some(dir) => format!(
             "{summary_sched} · results in {} · Ctrl-C stops and still writes the report",
@@ -309,8 +317,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         .into_iter()
         .map(|mut agent| {
             if let Some(r) = opts.reserve_override
-                && (matches!(agent.usage, UsageKind::Codex | UsageKind::Agy)
-                    || (agent.usage == UsageKind::Gemini && agent.daily_requests.is_some()))
+                && supports_reserve(&agent)
             {
                 agent.reserve_percent = (r > 0.0).then_some(r);
             }

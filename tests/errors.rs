@@ -204,7 +204,9 @@ fn reserve_takes_a_percent_sign() {
     let config = tmp.path().join("config.toml");
     std::fs::write(
         &config,
-        format!("[sources]\nonly = [\"markdown\"]\n[agents.fake]\ncommand = {agent}\n"),
+        format!(
+            "[sources]\nonly = [\"markdown\"]\n[agents.gemini]\ncommand = {agent}\ndaily_requests = 100\n"
+        ),
     )
     .unwrap();
     let run = |value: &str| {
