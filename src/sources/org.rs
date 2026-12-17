@@ -23,8 +23,8 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Most org items handed to ranking.
 const MAX_ITEMS: usize = 2000;
 
-/// Deepest folder level searched under an org folder.
-const MAX_DEPTH: usize = 8;
+/// Deepest folder level searched under a notes or org folder.
+pub const MAX_DEPTH: usize = 8;
 
 #[derive(Debug)]
 struct Keywords {
@@ -149,8 +149,25 @@ fn keywords(lines: &[&str]) -> Keywords {
         done.extend(after.into_iter().map(String::from));
     }
     if open.is_empty() && done.is_empty() {
-        open.push("TODO".into());
-        done.push("DONE".into());
+        open.extend(
+            [
+                "TODO",
+                "LATER",
+                "NOW",
+                "DOING",
+                "WAITING",
+                "WAIT",
+                "STARTED",
+                "IN-PROGRESS",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
+        done.extend(
+            ["DONE", "CANCELED", "CANCELLED"]
+                .into_iter()
+                .map(String::from),
+        );
     } else if done.is_empty()
         && let Some(last) = open.pop()
     {
@@ -1031,6 +1048,29 @@ Idea: remind me to water the beds
     #[test]
     fn bare_labels_are_not_plain_ideas() {
         assert!(texts("* Ideas\n+ Open questions:\n- Open questions:\n").is_empty());
+    }
+
+    #[test]
+    fn logseq_org_keywords_are_read_without_todo_header() {
+        let body = "\
+* LATER Write the post about moving the blog to Zola
+* NOW Fix the broken RSS feed on the blog
+* DOING Port the comments to the new theme
+* TODO Order the carbon rods for the kite frame
+* DONE Renew the domain
+* CANCELED Old experiment
+";
+        let items = parse(body, "org", "blog.org", Local::now(), 21);
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "LATER: Write the post about moving the blog to Zola",
+                "NOW: Fix the broken RSS feed on the blog",
+                "DOING: Port the comments to the new theme",
+                "TODO: Order the carbon rods for the kite frame",
+            ]
+        );
     }
 
     #[test]
