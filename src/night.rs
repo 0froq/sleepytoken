@@ -102,7 +102,7 @@ fn sleep_until(when: DateTime<Local>) {
 
 fn reserve_hit(agent: &Agent, usage: &Usage) -> Option<(f64, f64)> {
     let reserve = agent.reserve_percent.filter(|r| *r > 0.0)?;
-    let left = usage.left_percent?;
+    let left = usage.left_percent.or(usage.weekly_left_percent)?;
     (left <= reserve).then_some((left, reserve))
 }
 
@@ -1266,9 +1266,20 @@ mod tests {
             left_percent: Some(20.0),
             ..Default::default()
         };
+        let weekly_low = Usage {
+            weekly_left_percent: Some(10.0),
+            ..Default::default()
+        };
+        let both = Usage {
+            left_percent: Some(45.0),
+            weekly_left_percent: Some(10.0),
+            ..Default::default()
+        };
         let unknown = Usage::default();
         assert_eq!(reserve_hit(&agent, &high), None);
         assert_eq!(reserve_hit(&agent, &low), Some((20.0, 20.0)));
+        assert_eq!(reserve_hit(&agent, &weekly_low), Some((10.0, 20.0)));
+        assert_eq!(reserve_hit(&agent, &both), None);
         assert_eq!(reserve_hit(&agent, &unknown), None);
         agent.reserve_percent = None;
         assert_eq!(reserve_hit(&agent, &low), None);
