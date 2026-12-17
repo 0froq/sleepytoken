@@ -110,7 +110,12 @@ pub fn redact(text: &str) -> String {
             // a dict, `"password": "..."`. A quoted value is hidden up to its closing quote,
             // spaces and escaped quotes like `\"` included. `primary_key` and `foreign_key` are not secrets, so the names
             // ending in `key` are listed one by one.
-            r#"(?i)["']?(?:password|passwd|secret[_-]?key|private[_-]?key|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
+            r#"(?i)["']?(?:password|passwd|passphrase|secret[_-]?key|private[_-]?key|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
+            // `pwd` and `pass` are short, so they count only as a whole name or after `_` or `-`
+            // (`MYSQL_PWD`, `DB_PASS`), not inside `bypass` or `compass`. The whole name goes
+            // with the value, prefix included (`MYSQL_`). Only the character before it and the
+            // dashes of a flag (`--pass=x`) are kept, through `${1}`, as `--password=x` is.
+            r#"(?i)((?:^|[^A-Za-z0-9_\-])-{0,2})["']?(?:[A-Za-z0-9]+[_-])*(?:pwd|pass)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
@@ -140,7 +145,7 @@ pub fn redact(text: &str) -> String {
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     for re in patterns {
-        // Only the `sk-` pattern has a group; for the others `${1}` is empty.
+        // Only the `sk-` and `pwd`/`pass` patterns have a group; for the others `${1}` is empty.
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     // An email address. `logo@2x.png` is an image at twice the size, not an address: what
@@ -383,6 +388,32 @@ mod tests {
         assert!(!t.contains("example.com"));
         assert!(!t.contains("xyz123"));
         assert_eq!(redact("upgrade to react@18.3.1"), "upgrade to react@18.3.1");
+        assert_eq!(
+            redact("Move MYSQL_PWD=hunter2 out of the deploy script into the vault"),
+            "Move [redacted] out of the deploy script into the vault"
+        );
+        assert_eq!(
+            redact("Move DB_PASS=hunter2 out of the compose file into the vault"),
+            "Move [redacted] out of the compose file into the vault"
+        );
+        assert_eq!(
+            redact("Set the backup passphrase: tr0ub4dor in the new restic repo"),
+            "Set the backup [redacted] in the new restic repo"
+        );
+        for (text, want) in [
+            (r#"{"db_pass": "x y"}"#, "{[redacted]}"),
+            (r#"{"MYSQL_PWD":"s3"}"#, "{[redacted]}"),
+            ("PASS=x", "[redacted]"),
+            ("DB_PASS = abc", "[redacted]"),
+            ("run --pass=hunter2 now", "run --[redacted] now"),
+            ("run -pass=hunter2 now", "run -[redacted] now"),
+            ("run --password=hunter2 now", "run --[redacted] now"),
+        ] {
+            assert_eq!(redact(text), want, "{text}");
+        }
+        for kept in ["bypass = true", "compass: north", "passport: valid"] {
+            assert_eq!(redact(kept), kept);
+        }
     }
 
     #[test]
