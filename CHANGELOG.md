@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A plain list under an Org ideas heading, like `* Ideas` with `- a kite designer app for the beach`, gives one idea per item of 12 characters or more, with the heading as its `(under "...")`. Lists under other headings are read as before. Before, the whole list was folded into one note (#501, #557 by @addielaruee).
 - TODOs in CocoaPods and Carthage checkouts committed to a repository, under `Pods/` or `Carthage/Checkouts/` at any depth, are skipped like `node_modules` and `vendor/`, and a path with a `:`, tab or line break is read whole. Before, their TODOs could fill the 15 a repository gets (#502, #556 by @addielaruee).
 - A Markdown table right under a task ends the task, so `- [ ] Compare the three hosting options for the blog` followed by `| Host | Price |` reads as just the task. A `|` inside a continuation line, like `use a | b in the shell`, stays. Before, the table rows were glued onto the task (#480, #555 by @ImagineNotChetng).
 - `run --max-tasks` caps the prompt and the pins too: with three pins and `--max-tasks 1`, one pin runs and the other two stay in `queue.md` for the next night, and the night says `2 pinned tasks wait for the next night (max 1 task)`. Before, every pin became a task, so three ran under `max 1 task` (#518, #554 by @longbeoprovjp).
