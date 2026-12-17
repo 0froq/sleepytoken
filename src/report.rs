@@ -295,8 +295,11 @@ pub fn write(
         s.push('\n');
         match (&t.branch, &t.repo) {
             (Some(b), Some(repo)) => s.push_str(&format!(
-                "Keep: `git -C {repo} log {b}` and merge it yourself (its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge) · Continue: `sleepytoken pin \"continue {dir}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
+                "Keep: `git -C {repo} log {b}` and merge it yourself (its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge) · Continue: `sleepytoken pin \"continue {task}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
                 repo = util::shell_path(repo),
+                // Continue sits in double quotes, where single quotes would become part of the
+                // path, so it takes the plain path as a build task does.
+                task = util::tilde(&t.dir),
                 dir = util::shell_path(&t.dir),
             )),
             _ => s.push_str(&format!(
@@ -826,6 +829,49 @@ mod tests {
             .expect(&report);
         assert!(
             keep.contains("skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge"),
+            "{keep}"
+        );
+    }
+
+    #[test]
+    fn continue_line_for_a_fix_in_a_folder_with_a_space_has_no_single_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let night = dir.path().join("My Nights");
+        let task_dir = night.join("fix-login");
+        std::fs::create_dir_all(&task_dir).unwrap();
+        let task = Task {
+            slug: "fix-login".into(),
+            title: "Fix login".into(),
+            kind: "fix".into(),
+            why: String::new(),
+            brief: String::new(),
+            repo: Some(dir.path().join("app")),
+            from: vec![],
+            dir: task_dir.clone(),
+            branch: Some("sleepytoken/2026-12-16-fix-login".into()),
+            status: Status::Done,
+            agents: vec!["codex".into()],
+            last_agent: None,
+            runs: 1,
+            failures: 0,
+            note: String::new(),
+            limited_by: vec![],
+        };
+        let now = Local::now();
+        write(&night, &[task], &[agent_state("codex", 1, 0)], now, now).unwrap();
+        let report = std::fs::read_to_string(night.join("REPORT.md")).unwrap();
+        let keep = report
+            .lines()
+            .find(|l| l.starts_with("Keep: "))
+            .expect(&report);
+        let expected = format!(
+            "Continue: `sleepytoken pin \"continue {}\"`",
+            util::tilde(&task_dir)
+        );
+        assert!(keep.contains(&expected), "{keep}");
+        // Discard is not in double quotes and stays quoted for the shell.
+        assert!(
+            keep.contains(&format!("worktree remove {}", util::shell_path(&task_dir))),
             "{keep}"
         );
     }

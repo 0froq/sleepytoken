@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The report's Continue command for a fix pastes as is when the night folder has a space in its path, like `sleepytoken pin "continue ~/My Nights/2026-12-16/fix-login"`, as for a build task. Before, the path was shell-quoted inside the double quotes, so the single quotes became part of the folder name and `pin` found no TASK.md (#505, #558 by @lumpenop).
 - A plain list under an Org ideas heading, like `* Ideas` with `- a kite designer app for the beach`, gives one idea per item of 12 characters or more, with the heading as its `(under "...")`. Lists under other headings are read as before. Before, the whole list was folded into one note (#501, #557 by @addielaruee).
 - TODOs in CocoaPods and Carthage checkouts committed to a repository, under `Pods/` or `Carthage/Checkouts/` at any depth, are skipped like `node_modules` and `vendor/`, and a path with a `:`, tab or line break is read whole. Before, their TODOs could fill the 15 a repository gets (#502, #556 by @addielaruee).
 - A Markdown table right under a task ends the task, so `- [ ] Compare the three hosting options for the blog` followed by `| Host | Price |` reads as just the task. A `|` inside a continuation line, like `use a | b in the shell`, stays. Before, the table rows were glued onto the task (#480, #555 by @ImagineNotChetng).
