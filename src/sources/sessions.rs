@@ -301,8 +301,13 @@ fn absorb_line(line: &str, session: &mut Session) {
             return;
         }
         // Codex writes a `compacted` line when it compacts a session, and its
-        // `replacement_history` repeats the turns the file already holds.
-        if value.get("type").and_then(Value::as_str) == Some("compacted") {
+        // `replacement_history` repeats the turns the file already holds. Claude Code writes the
+        // request it sent to the API as an `api-request-blob` line, which repeats them too, along
+        // with the text it injected, unmarked.
+        if matches!(
+            value.get("type").and_then(Value::as_str),
+            Some("compacted" | "api-request-blob")
+        ) {
             return;
         }
         if session.cwd.is_none()
@@ -317,6 +322,16 @@ fn absorb_line(line: &str, session: &mut Session) {
             })
         {
             session.cwd = Some(PathBuf::from(cwd));
+        }
+        // Claude Code marks the user lines it writes itself with `isMeta`: skill and slash command
+        // bodies, hook feedback, system reminders, image placeholders and notices from other
+        // sessions. None of them is something the user asked for, but one can still say the
+        // session was scheduled, so it is read only for that.
+        if value.get("isMeta") == Some(&Value::Bool(true)) {
+            let mut injected = Session::default();
+            absorb(&value, &mut injected, 0);
+            session.scripted |= injected.scripted;
+            return;
         }
         absorb(&value, session, 0);
     }
@@ -579,6 +594,48 @@ mod tests {
         .join("\n");
         let s = read_file(&write(dir.path(), "e.jsonl", &body)).unwrap();
         assert_eq!(s.cwd.as_deref(), Some(Path::new("/home/me/app")));
+    }
+
+    #[test]
+    fn claude_lines_it_wrote_itself_are_not_read_as_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = [
+            r#"{"type":"user","cwd":"/tmp/x","message":{"role":"user","content":"add a dark mode toggle to the settings page"}}"#,
+            r##"{"type":"user","isMeta":true,"message":{"role":"user","content":"# Release Command\n\nRun the release script for this repository, then tag it."}}"##,
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"Stop hook feedback: You are the coordinator for the release work."}}"#,
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"[Image: source: /tmp/screenshot-of-the-settings-page.png]"}]}}"#,
+        ]
+        .join("\n");
+
+        let s = read_file(&write(dir.path(), "meta.jsonl", &body)).unwrap();
+
+        assert_eq!(s.users, ["add a dark mode toggle to the settings page"]);
+    }
+
+    #[test]
+    fn the_copy_of_a_claude_api_request_is_not_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = [
+            r#"{"type":"user","cwd":"/tmp/x","message":{"role":"user","content":"add a dark mode toggle to the settings page"}}"#,
+            r#"{"type":"api-request-blob","message":{"role":"user","content":[{"type":"text","text":"Run the release script for this repository, then tag it."}]}}"#,
+        ]
+        .join("\n");
+
+        let s = read_file(&write(dir.path(), "blob.jsonl", &body)).unwrap();
+
+        assert_eq!(s.users, ["add a dark mode toggle to the settings page"]);
+    }
+
+    #[test]
+    fn a_claude_line_it_wrote_itself_still_marks_a_scheduled_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = [
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"[SCHEDULED TASK: nightly] check the backups and report"}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"add a dark mode toggle to the settings page"}}"#,
+        ]
+        .join("\n");
+
+        assert!(read_file(&write(dir.path(), "scheduled.jsonl", &body)).is_none());
     }
 
     #[test]

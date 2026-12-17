@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Text Claude Code writes into a session itself, like skill and slash command bodies, `Stop hook feedback:` messages and notices from other sessions (its `isMeta` lines), and its `api-request-blob` copies of API requests are no longer read as ideas. A session a scheduled task started is still skipped. Before, this text was ranked as if you had asked for it (#552 by @MajorasJack).
 - `sleepytoken init --force` on a config that is a symlink, like one linked from a dotfiles repository, writes the new config to the file the link points to and leaves the link in place. Before, the link was replaced by a plain file and the dotfiles copy kept the old content (#510, #551 by @tannn86).
 - README: Safety says the night also saves when Gemini CLI, with `daily_requests` set, reports `save_at_percent` left (1% by default), as Codex and Antigravity CLI do. Before, it named only Codex and Antigravity CLI and a fixed 1% (#527, #550 by @tannn86).
 - `run` with no agent installed names the command where it differs from the agent, like `cursor (cursor-agent)`, as `--agents` does. Before, it said `looked for ... cursor`, sending you to install or link the wrong name (#507, #549 by @tannn86).
