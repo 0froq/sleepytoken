@@ -393,21 +393,28 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
                 safe_println!("  {} {}", ui::moon("▸"), util::cut(text, 90));
             }
             if !wait.is_empty() {
-                println!("  {}", ui::dim(&wait_line(wait.len(), opts.max_tasks)));
+                safe_println!("  {}", ui::dim(&wait_line(wait.len(), opts.max_tasks)));
             }
         }
         safe_println!();
-        safe_println!(
-            "{}",
-            ui::bold("Top ideas tonight (dry run, no agent was started):")
-        );
-        for c in candidates.iter().take(10) {
+        if candidates.is_empty() {
             safe_println!(
-                "  {} {} {}",
-                ui::moon(&format!("{:>2}.", c.id)),
-                util::cut(&c.text, 90),
-                ui::dim(&format!("· {} ×{}", c.sources.join(", "), c.mentions))
+                "{}",
+                ui::dim("No ideas found (dry run, no agent was started).")
             );
+        } else {
+            safe_println!(
+                "{}",
+                ui::bold("Top ideas tonight (dry run, no agent was started):")
+            );
+            for c in candidates.iter().take(10) {
+                safe_println!(
+                    "  {} {} {}",
+                    ui::moon(&format!("{:>2}.", c.id)),
+                    util::cut(&c.text, 90),
+                    ui::dim(&format!("· {} ×{}", c.sources.join(", "), c.mentions))
+                );
+            }
         }
         return Ok(());
     };

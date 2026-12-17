@@ -440,6 +440,39 @@ fn dry_run_starts_no_agent() {
 }
 
 #[test]
+fn dry_run_with_no_ideas_prints_empty_notice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let notes = root.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(root.join("repos")).unwrap();
+    let config = root.join("config.toml");
+    let script = root.join("fake.sh");
+    std::fs::write(&script, "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "[sources]\nonly = [\"markdown\"]\nmarkdown = [{notes}]\nrepos = [{repos}]\n[agents.sleepy]\ncommand = {cmd}\n",
+            notes = toml_str(&notes),
+            repos = toml_str(&root.join("repos")),
+            cmd = agent_cmd(&script),
+        ),
+    )
+    .unwrap();
+    let out = sleepytoken(root, &config)
+        .args(["run", "--dry-run", "--for", "1h", "--agents", "sleepy"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("No ideas found (dry run, no agent was started)."),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Top ideas tonight"), "{stdout}");
+}
+
+#[test]
 fn dry_run_lists_the_prompt_and_pins_and_keeps_the_queue() {
     let (_tmp, root, config) = setup();
     let out_dir = root.join("nights");

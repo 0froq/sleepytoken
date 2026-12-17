@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run --dry-run` with no ideas prints `No ideas found (dry run, no agent was started).` Before, it ended with an empty `Top ideas tonight` heading (#506, #565 by @qinghuanandejiangshi).
 - `run --reserve 20` shows `reserve 20%` in the start line only when an agent tonight keeps a reserve. Before, it was shown also when no agent here reports a percent left, so nothing was held back (#522, #564 by @qinghuanandejiangshi).
 - A successful reply that only mentions a limit no longer stops an agent for the night: `Limit reached` needs a usage word before it, like `usage limit reached`, `rate-limited` counts only as a state, `quota exceeded` only at the start of a line or after `Error:`, `RESOURCE_EXHAUSTED` only as `"RESOURCE_EXHAUSTED"` or `RESOURCE_EXHAUSTED:`, and `too many requests` and a `429` only when the run failed. Before, replies like `Rate-limited the login endpoint to 5 tries a minute. Tests pass.` put the task back in the queue (#508, #509, #519, #520, #521, #563 by @qinghuanandejiangshi).
 - A `notify_url` POST that fails or gets an error status, like a 404, prints `could not send the summary to <url>`. Before, curl ran without `--fail` and a failed POST was dropped without a word (#515, #562 by @qinghuanandejiangshi).
