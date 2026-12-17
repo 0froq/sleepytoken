@@ -330,7 +330,7 @@ pub(crate) fn valid_notify_url(url: &str) -> Option<&str> {
     }
 }
 
-pub fn notify(summary: &str, notify_url: Option<&str>) {
+pub fn notify(summary: &str, notify_url: Option<&str>) -> bool {
     if std::env::var_os("SLEEPYTOKEN_NO_NOTIFY").is_none() && !cfg!(test) {
         if cfg!(target_os = "macos") && util::which("osascript").is_some() {
             let _ = util::run_capture(
@@ -353,11 +353,13 @@ pub fn notify(summary: &str, notify_url: Option<&str>) {
             );
         }
     }
-    if let Some(url) = notify_url.and_then(valid_notify_url)
-        && util::which("curl").is_some()
-    {
-        let _ = util::run_capture(
+    let Some(url) = notify_url.and_then(valid_notify_url) else {
+        return false;
+    };
+    let ok = util::which("curl").is_some()
+        && util::run_capture(
             Command::new("curl").args([
+                "--fail",
                 "-sS",
                 "--max-time",
                 "10",
@@ -369,8 +371,12 @@ pub fn notify(summary: &str, notify_url: Option<&str>) {
                 url,
             ]),
             Duration::from_secs(15),
-        );
+        )
+        .is_some_and(|out| out.ok);
+    if !ok {
+        eprintln!("could not send the summary to {url}");
     }
+    ok
 }
 
 #[cfg(test)]
@@ -906,9 +912,37 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).into_owned()
         });
         let url = format!("http://{addr}/sleepytoken");
-        notify("2 done, 0 in progress", Some(&url));
+        assert!(notify("2 done, 0 in progress", Some(&url)));
         let req = handle.join().unwrap();
         assert!(req.contains("Title: sleepytoken"), "{req}");
         assert!(req.contains("2 done, 0 in progress"), "{req}");
+    }
+
+    #[test]
+    fn notify_url_returns_false_when_post_fails_or_gets_404() {
+        if util::which("curl").is_none() {
+            return;
+        }
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_addr = closed.local_addr().unwrap();
+        drop(closed);
+        assert!(!notify(
+            "2 done, 0 in progress",
+            Some(&format!("http://{closed_addr}/sleepytoken"))
+        ));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ =
+                stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found");
+        });
+        let url = format!("http://{addr}/missing");
+        assert!(!notify("2 done, 0 in progress", Some(&url)));
+        handle.join().unwrap();
     }
 }
