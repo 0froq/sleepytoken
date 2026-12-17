@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -17,7 +18,7 @@ use crate::runner::{self, Outcome, TickAction};
 use crate::schedule::{self, Schedule};
 use crate::sources;
 use crate::tasks::{self, Phase, Status, Task};
-use crate::ui;
+use crate::ui::{self, safe_println};
 use crate::usage::{self, Usage};
 use crate::util;
 
@@ -358,19 +359,19 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         let pins = tasks::queue_items(&std::fs::read_to_string(queue_path()).unwrap_or_default());
         let first = runs_first(opts.prompt.as_deref(), &pins);
         if !first.is_empty() {
-            println!();
-            println!("{}", ui::bold("Runs first (your prompt and pins):"));
+            safe_println!();
+            safe_println!("{}", ui::bold("Runs first (your prompt and pins):"));
             for text in &first {
-                println!("  {} {}", ui::moon("▸"), util::cut(text, 90));
+                safe_println!("  {} {}", ui::moon("▸"), util::cut(text, 90));
             }
         }
-        println!();
-        println!(
+        safe_println!();
+        safe_println!(
             "{}",
             ui::bold("Top ideas tonight (dry run, no agent was started):")
         );
         for c in candidates.iter().take(10) {
-            println!(
+            safe_println!(
                 "  {} {} {}",
                 ui::moon(&format!("{:>2}.", c.id)),
                 util::cut(&c.text, 90),

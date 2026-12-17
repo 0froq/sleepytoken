@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `run` keeps going when its output is closed, like `sleepytoken run | head -1` or quitting `less` in `run | less`: only the printing stops, and the night still picks and builds its tasks and writes `events.jsonl` and REPORT.md. `report`, `ideas`, `status` and `replay` still exit quietly on a closed output. Before, the night ended at the first line with no REPORT.md and exit code 0 (#528, #553 by @openagents-bot).
 - Text Claude Code writes into a session itself, like skill and slash command bodies, `Stop hook feedback:` messages and notices from other sessions (its `isMeta` lines), and its `api-request-blob` copies of API requests are no longer read as ideas. A session a scheduled task started is still skipped. Before, this text was ranked as if you had asked for it (#552 by @MajorasJack).
 - `sleepytoken init --force` on a config that is a symlink, like one linked from a dotfiles repository, writes the new config to the file the link points to and leaves the link in place. Before, the link was replaced by a plain file and the dotfiles copy kept the old content (#510, #551 by @tannn86).
 - README: Safety says the night also saves when Gemini CLI, with `daily_requests` set, reports `save_at_percent` left (1% by default), as Codex and Antigravity CLI do. Before, it named only Codex and Antigravity CLI and a fixed 1% (#527, #550 by @tannn86).
