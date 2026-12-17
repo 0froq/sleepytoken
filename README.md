@@ -281,7 +281,8 @@ Set `SLEEPYTOKEN_HOME=/some/folder` to move that whole folder instead, for examp
   Gemini CLI or Qwen Code is still there when it picks.
 - **Nothing is lost when the budget runs out.** Every task folder is a git repository (or a worktree
   branch of yours), and sleepytoken commits a checkpoint after every agent run, every 15 minutes
-  during a long one, and as soon as Codex or Antigravity CLI reports 1% left. When an agent stops (its limit, an error,
+  during a long one, and as soon as Codex, Antigravity CLI or Gemini CLI (with `daily_requests`
+  set) reports `save_at_percent` left (1% by default). When an agent stops (its limit, an error,
   your wake time), sleepytoken also writes where it stopped into `NOTES.md`, so the next agent, or
   you, picks up from there. The morning report is rewritten after every save, so it is ready even if
   the night ends early.

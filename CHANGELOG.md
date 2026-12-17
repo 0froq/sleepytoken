@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- README: Safety says the night also saves when Gemini CLI, with `daily_requests` set, reports `save_at_percent` left (1% by default), as Codex and Antigravity CLI do. Before, it named only Codex and Antigravity CLI and a fixed 1% (#527, #550 by @tannn86).
 - `run` with no agent installed names the command where it differs from the agent, like `cursor (cursor-agent)`, as `--agents` does. Before, it said `looked for ... cursor`, sending you to install or link the wrong name (#507, #549 by @tannn86).
 - A wait of 24 hours or more, like a limit that lifts in three days, shows a day part: `(in 3d 0h 9m)`. Shorter spans read as before, like `7h 49m`. Before, it read `(in 72h 9m)` (#512, #547 by @tannn86).
 - `run --until` started after the half minute shows a span that matches the two times it prints, like `17:41 → 19:41 (2h 0m)`, and `--for 6h` still reads `6h 0m`. Before, it read `(1h 59m)`, as the seconds of the start were counted (#517, #546 by @streamlocal).
