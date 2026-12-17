@@ -458,8 +458,13 @@ pub fn note_stop(dir: &Path, agent: &str, why: &str, last_words: &str) {
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
+    let carry_on = if dir.join("SPEC.md").exists() {
+        "SPEC.md"
+    } else {
+        "the grilling (TASK.md and GRILL.md)"
+    };
     text.push_str(&format!(
-        "\n## Saved by sleepytoken at {}\n\n{agent} stopped: {why}. Everything it wrote so far is saved in this folder{}. The next agent continues from here: check what exists, then carry on with SPEC.md.\n",
+        "\n## Saved by sleepytoken at {}\n\n{agent} stopped: {why}. Everything it wrote so far is saved in this folder{}. The next agent continues from here: check what exists, then carry on with {carry_on}.\n",
         chrono::Local::now().format("%H:%M"),
         if dir.join(".git").exists() { " and committed" } else { "" },
     ));
@@ -708,6 +713,12 @@ mod tests {
         let notes = std::fs::read_to_string(task.dir.join("NOTES.md")).unwrap();
         assert!(notes.contains("claude stopped: it hit its usage limit"));
         assert!(notes.contains("committed"));
+        assert!(notes.contains("carry on with the grilling (TASK.md and GRILL.md)"));
+
+        std::fs::write(task.dir.join("SPEC.md"), "# Spec\n").unwrap();
+        note_stop(&task.dir, "codex", "it exited with an error", "");
+        let notes = std::fs::read_to_string(task.dir.join("NOTES.md")).unwrap();
+        assert!(notes.contains("carry on with SPEC.md"));
     }
 
     #[test]

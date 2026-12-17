@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- When a run stops before there is a SPEC.md, the note it leaves in NOTES.md tells the next agent to carry on with the grilling (TASK.md and GRILL.md). Before, it said `carry on with SPEC.md`, a file that did not exist yet (#513, #560 by @qinghuanandejiangshi).
 - `reserve_percent` holds back an agent that reports only its weekly window, like Codex with no 5-hour reading, using the weekly percent left. With both windows known it still goes by the 5-hour one. Before, nothing was held back (#503, #559 by @qinghuanandejiangshi).
 - The report's Continue command for a fix pastes as is when the night folder has a space in its path, like `sleepytoken pin "continue ~/My Nights/2026-12-16/fix-login"`, as for a build task. Before, the path was shell-quoted inside the double quotes, so the single quotes became part of the folder name and `pin` found no TASK.md (#505, #558 by @lumpenop).
 - A plain list under an Org ideas heading, like `* Ideas` with `- a kite designer app for the beach`, gives one idea per item of 12 characters or more, with the heading as its `(under "...")`. Lists under other headings are read as before. Before, the whole list was folded into one note (#501, #557 by @addielaruee).
