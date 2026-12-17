@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sleepytoken init --force` on a config that is a symlink, like one linked from a dotfiles repository, writes the new config to the file the link points to and leaves the link in place. Before, the link was replaced by a plain file and the dotfiles copy kept the old content (#510, #551 by @tannn86).
 - README: Safety says the night also saves when Gemini CLI, with `daily_requests` set, reports `save_at_percent` left (1% by default), as Codex and Antigravity CLI do. Before, it named only Codex and Antigravity CLI and a fixed 1% (#527, #550 by @tannn86).
 - `run` with no agent installed names the command where it differs from the agent, like `cursor (cursor-agent)`, as `--agents` does. Before, it said `looked for ... cursor`, sending you to install or link the wrong name (#507, #549 by @tannn86).
 - A wait of 24 hours or more, like a limit that lifts in three days, shows a day part: `(in 3d 0h 9m)`. Shorter spans read as before, like `7h 49m`. Before, it read `(in 72h 9m)` (#512, #547 by @tannn86).

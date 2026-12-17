@@ -245,6 +245,22 @@ fn write_config_file(path: &Path, rendered: &str, force: bool) -> Result<()> {
         return Ok(());
     }
 
+    // A rename replaces a symlink itself, so write through the link to the
+    // file it points to and leave the link alone.
+    let linked;
+    let path = if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        linked = match std::fs::canonicalize(path) {
+            Ok(real) => real,
+            Err(_) => {
+                let to = std::fs::read_link(path)
+                    .with_context(|| format!("reading link {}", path.display()))?;
+                path.parent().unwrap_or_else(|| Path::new(".")).join(to)
+            }
+        };
+        linked.as_path()
+    } else {
+        path
+    };
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1236,6 +1252,27 @@ limit_patterns = ["", "out of tokens"]
 
         assert!(run_init(&path, true, false).is_err());
         run_init(&path, true, true).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_init_force_keeps_a_symlinked_config_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("dotfiles.toml");
+        std::fs::write(&target, "wake = \"07:00\"\n").unwrap();
+        let path = tmp.path().join("config.toml");
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        run_init(&path, true, true).unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let cfg: Config = toml::from_str(&std::fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(cfg.wake.as_deref(), Some("08:00"));
     }
 
     #[cfg(unix)]
