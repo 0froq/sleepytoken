@@ -226,7 +226,14 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
             "no coding agent found on PATH (looked for {})",
             every
                 .iter()
-                .map(|a| a.name.as_str())
+                .map(|a| {
+                    // Name the command where it differs from the agent, so
+                    // `cursor` reads `cursor (cursor-agent)` (#507).
+                    match a.command.first().map(String::as_str) {
+                        Some(program) if program != a.name => format!("{} ({program})", a.name),
+                        _ => a.name.clone(),
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         );

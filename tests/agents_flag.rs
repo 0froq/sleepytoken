@@ -206,3 +206,21 @@ fn spaces_and_a_trailing_comma_in_agents_are_not_names() {
         );
     }
 }
+
+#[test]
+fn with_no_agent_installed_the_looked_for_list_names_the_command() {
+    let root = tempfile::tempdir().unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sleepytoken"))
+        .env("SLEEPYTOKEN_HOME", root.path())
+        .env("HOME", root.path())
+        .env("PATH", root.path())
+        .args(["run", "--dry-run", "--for", "1h"])
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("no coding agent found on PATH"), "{stderr}");
+    assert!(stderr.contains("cursor (cursor-agent)"), "{stderr}");
+}
