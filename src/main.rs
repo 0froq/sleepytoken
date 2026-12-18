@@ -93,6 +93,13 @@ enum Cmd {
         dry_run: bool,
         #[arg(long, help = "Where the night's folders go (default ~/sleepytoken)")]
         out: Option<PathBuf>,
+        #[arg(
+            long,
+            requires = "prompt",
+            value_name = "DIR",
+            help = "Make the prompt a fix in this git repository, on a branch of its own"
+        )]
+        repo: Option<PathBuf>,
     },
     #[command(about = "Show the ideas mined from your sessions, notes and trackers, ranked")]
     Ideas {
@@ -114,6 +121,12 @@ enum Cmd {
     Pin {
         #[arg(required = true, help = "The task to queue for the next night")]
         text: Vec<String>,
+        #[arg(
+            long,
+            value_name = "DIR",
+            help = "Make it a fix in this git repository, on a branch of its own"
+        )]
+        repo: Option<PathBuf>,
     },
     #[command(about = "Print the morning report of the latest night (or of a given folder)")]
     Report {
@@ -277,6 +290,25 @@ fn pin_text(text: Vec<String>) -> Result<String> {
     Ok(text)
 }
 
+/// `--repo`: the task written as the queue and the night read it, a fix in that repository.
+fn tag_repo(repo: Option<PathBuf>, text: String) -> Result<String> {
+    let Some(repo) = repo else {
+        return Ok(text);
+    };
+    if text.trim_start().starts_with("continue ") {
+        bail!("--repo does not go with `continue`: that task already has its repository");
+    }
+    let dir = util::absolute(util::expand(&repo.to_string_lossy()));
+    if !dir.join(".git").exists() {
+        bail!("{} is not a git repository", dir.display());
+    }
+    let folder = dir.to_str().context("repository path is not valid UTF-8")?;
+    if folder.contains(['\n', '\r', ']']) {
+        bail!("repository path contains a line break or `]`");
+    }
+    Ok(tasks::with_repo(folder, &text))
+}
+
 fn real_main(cli: Cli) -> Result<()> {
     if let Cmd::Init { yes, force } = cli.command {
         let path = init::default_config_path(cli.config.as_deref());
@@ -297,7 +329,9 @@ fn real_main(cli: Cli) -> Result<()> {
             reserve,
             dry_run,
             out,
+            repo,
         } => {
+            let prompt = prompt.map(|p| tag_repo(repo, p)).transpose()?;
             if !dry_run {
                 ui::keep_going_when_stdout_closes();
             }
@@ -466,8 +500,8 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Pin { text } => {
-            let text = pin_text(text)?;
+        Cmd::Pin { text, repo } => {
+            let text = tag_repo(repo, pin_text(text)?)?;
             let path = night::queue_path();
             // The same thing pinned twice would run as two tasks tonight.
             let line = text.replace('\n', " ");
@@ -665,6 +699,22 @@ mod tests {
             assert!(!is_bare_night_name(Path::new("2026-12-16\\")));
             assert!(!is_bare_night_name(Path::new("C:2026-12-16")));
         }
+    }
+
+    #[test]
+    fn repo_turns_a_task_into_a_fix_in_that_repository() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let dir = repo.path().to_path_buf();
+        assert_eq!(tag_repo(None, "a task".into()).unwrap(), "a task");
+        let tagged = tag_repo(Some(dir.clone()), "fix the login loop".into()).unwrap();
+        assert_eq!(
+            tagged,
+            format!("[repo {}] fix the login loop", dir.display())
+        );
+        assert!(tag_repo(Some(dir.clone()), "continue ~/night/task".into()).is_err());
+        let plain = tempfile::tempdir().unwrap();
+        assert!(tag_repo(Some(plain.path().to_path_buf()), "a task".into()).is_err());
     }
 
     #[test]

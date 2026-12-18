@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pin --repo ~/code/app "fix the login loop"` and `run "fix the login loop" --repo ~/code/app` make the task a fix in that git repository, in a worktree on a branch of its own, as the fixes the picker chooses are (#581). Before, a pin or prompt was always built in an empty folder, with no way to name the repository. A folder that is not a git repository is refused.
 - goose and aider stop for the night only when `credits exhausted` or `insufficient credits` starts a line, as their real limit messages do. Before, a short reply that mentioned them, like `The billing page now shows a Credits exhausted banner. Tests pass.`, put the task back in the queue as if the agent were out of credits (#532, #548 by @jay23606).
 - Obsidian Tasks dependency lists with spaces around the commas, like `⛔ beta-1, blog_2`, are dropped whole, a Dataview value with nested brackets, like `[project:: [[Blog]]]`, is dropped to its matching bracket, and a field or sign inside a code span, like `` `[due:: tomorrow]` ``, stays as text. Before, `, blog_2` or a stray `]` stayed, and the example in the code span was dropped (#579 by @mjmajlesi).
 - `MYSQL_PWD=...`, `DB_PASS=...` and `passphrase: ...` in your notes are hidden like `password`, so a note reads `Move [redacted] out of the deploy script into the vault`. `pwd` and `pass` count only as a whole name or after `_` or `-`, so `bypass = true` and `compass: north` stay as written. Before, the value after them reached the picker as it was (#474, #577 by @JuanMCanchala).

@@ -155,6 +155,17 @@ pub fn from_pick(pick: &Pick, candidates: &[Candidate], night: &Path, taken: &[T
     }
 }
 
+/// A pin or prompt for a fix in one repository, as the queue keeps it: `[repo <folder>] <task>`.
+pub fn with_repo(folder: &str, text: &str) -> String {
+    format!("[repo {folder}] {}", text.trim())
+}
+
+// shortcut: the folder ends at the first `] `, so `with_repo`'s caller refuses a folder with a `]`.
+fn split_repo(text: &str) -> Option<(PathBuf, &str)> {
+    let (folder, task) = text.trim().strip_prefix("[repo ")?.split_once("] ")?;
+    Some((util::expand(folder.trim()), task.trim()))
+}
+
 pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
     if let Some(rest) = text.strip_prefix("continue ") {
         let dir = util::expand(rest.trim());
@@ -197,8 +208,15 @@ pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
             };
         }
     }
+    // A pin for a repository is a fix in it, made in a worktree like the fixes the picker chooses.
+    let (repo, text) = match split_repo(text) {
+        Some((repo, task)) if repo.join(".git").exists() => (Some(repo), task),
+        _ => (None, text),
+    };
     let lower = text.to_lowercase();
-    let kind = if lower.starts_with("research") || lower.contains("look into") {
+    let kind = if repo.is_some() {
+        "fix"
+    } else if lower.starts_with("research") || lower.contains("look into") {
         "research"
     } else {
         "build"
@@ -211,7 +229,7 @@ pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
         kind: kind.into(),
         why: why.into(),
         brief: text.into(),
-        repo: None,
+        repo,
         from: Vec::new(),
         branch: None,
         status: Status::Pending,
@@ -667,6 +685,35 @@ fn task_md(task: &Task) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pin_for_a_repository_is_a_fix_in_it() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let night = tempfile::tempdir().unwrap();
+        let folder = repo.path().display().to_string();
+        let t = super::pinned(
+            &super::with_repo(&folder, "fix the login loop"),
+            "pinned",
+            night.path(),
+            &[],
+        );
+        assert_eq!(t.kind, "fix");
+        assert_eq!(t.repo.as_deref(), Some(repo.path()));
+        assert_eq!(
+            (t.title.as_str(), t.brief.as_str()),
+            ("fix the login loop", "fix the login loop")
+        );
+        // A repository that is gone leaves a plain task, not a fix with nowhere to go.
+        let gone = super::pinned(
+            &super::with_repo("/no/such/repo", "fix it"),
+            "pinned",
+            night.path(),
+            &[],
+        );
+        assert_eq!(gone.kind, "build");
+        assert!(gone.repo.is_none());
+    }
+
     use super::*;
 
     #[test]
