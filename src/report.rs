@@ -14,7 +14,7 @@ fn status_word(t: &Task) -> &'static str {
         Status::Done => "done",
         Status::Failed => "gave up",
         _ if t.runs == 0 => "not started",
-        _ if t.dir.join("SPEC.md").is_file() => "in progress",
+        _ if t.state_file("SPEC.md").is_file() => "in progress",
         _ => "grilled halfway",
     }
 }
@@ -215,7 +215,8 @@ pub fn write(
     let mut guessed = 0;
     let mut section = String::new();
     for t in tasks {
-        let Ok(grill) = std::fs::read_to_string(t.dir.join("GRILL.md")) else {
+        let grill_path = t.state_file("GRILL.md");
+        let Ok(grill) = std::fs::read_to_string(&grill_path) else {
             continue;
         };
         let list = guesses(&grill);
@@ -226,7 +227,7 @@ pub fn write(
         section.push_str(&format!(
             "\n{} (`{}`):\n\n",
             t.title,
-            util::tilde(&t.dir.join("GRILL.md"))
+            util::tilde(&grill_path)
         ));
         for (q, note) in list {
             let q = q.unwrap_or_else(|| "an answer with no question above it".into());
@@ -284,8 +285,8 @@ pub fn write(
                 count(t.runs as usize, "run", "runs")
             ));
         }
-        let summary =
-            excerpt(&t.dir.join("DONE.md"), 20).or_else(|| excerpt(&t.dir.join("NOTES.md"), 12));
+        let summary = excerpt(&t.state_file("DONE.md"), 20)
+            .or_else(|| excerpt(&t.state_file("NOTES.md"), 12));
         if let Some(sum) = summary {
             s.push('\n');
             for line in sum.lines() {

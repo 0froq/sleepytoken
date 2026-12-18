@@ -56,24 +56,30 @@ Reply with only a JSON array, no prose, in this shape:
     )
 }
 
-pub fn grill(kind: &str) -> String {
+pub fn grill(kind: &str, in_subdir: bool) -> String {
+    let prefix = if in_subdir { ".sleepytoken/" } else { "" };
+    let task_md = format!("{prefix}TASK.md");
+    let grill_md = format!("{prefix}GRILL.md");
+    let spec_md = format!("{prefix}SPEC.md");
+    let notes_md = format!("{prefix}NOTES.md");
+    let rules = RULES.replace("NOTES.md", &notes_md);
     let deliverable = match kind {
         "research" => "a research report",
         "fix" => "a change in this repository",
         _ => "a working project",
     };
     format!(
-        "Read TASK.md. Nothing is built yet. Before any code, grill this idea: interview it relentlessly the way the grill-me method does, except that the user is asleep, so you ask every question and you answer it yourself.
+        "Read {task_md}. Nothing is built yet. Before any code, grill this idea: interview it relentlessly the way the grill-me method does, except that the user is asleep, so you ask every question and you answer it yourself.
 
 How to grill:
 - Map the idea as a design tree: every decision branches into the decisions that hang off it.
-- Work in rounds. A round is every decision whose prerequisites are already settled. Number each question, then answer it with a recommendation and the evidence behind it: the user's own notes and sessions quoted in TASK.md, files here, and facts you look up. Finding facts is your job: look them up, never guess. The decisions are yours too, tonight: make each one the way the user's notes suggest they would.
-- End every answer with a `Source:` line naming what backs it: the note or session quoted in TASK.md, the file here, or the link you looked up. When nothing backs it and you had to decide anyway, write `Source: guess` and, on the same line, what would settle it. The morning report lists every guess first, so mark each one honestly.
+- Work in rounds. A round is every decision whose prerequisites are already settled. Number each question, then answer it with a recommendation and the evidence behind it: the user's own notes and sessions quoted in {task_md}, files here, and facts you look up. Finding facts is your job: look them up, never guess. The decisions are yours too, tonight: make each one the way the user's notes suggest they would.
+- End every answer with a `Source:` line naming what backs it: the note or session quoted in {task_md}, the file here, or the link you looked up. When nothing backs it and you had to decide anyway, write `Source: guess` and, on the same line, what would settle it. The morning report lists every guess first, so mark each one honestly.
 - Each round's answers open the next round. Keep going until every branch is visited and nothing is silently assumed.
 
-Write every round, questions and answers, to GRILL.md. Then write SPEC.md: the goal, each decision and its reason, exactly what will exist by morning ({deliverable}), what is out of scope tonight, and how to check it works. Do not write any code in this step.
+Write every round, questions and answers, to {grill_md}. Then write {spec_md}: the goal, each decision and its reason, exactly what will exist by morning ({deliverable}), what is out of scope tonight, and how to check it works. Do not write any code in this step.
 
-{RULES}"
+{rules}"
     )
 }
 
@@ -83,30 +89,36 @@ pub enum BuildMode {
     Continuing,
 }
 
-pub fn build(kind: &str, mode: BuildMode) -> String {
+pub fn build(kind: &str, mode: BuildMode, in_subdir: bool) -> String {
+    let prefix = if in_subdir { ".sleepytoken/" } else { "" };
+    let task_md = format!("{prefix}TASK.md");
+    let spec_md = format!("{prefix}SPEC.md");
+    let notes_md = format!("{prefix}NOTES.md");
+    let done_md = format!("{prefix}DONE.md");
+    let rules = RULES.replace("NOTES.md", &notes_md);
     let resume = match mode {
-        BuildMode::Continuing => {
-            "Another agent already worked on this and stopped (usually at its usage limit). Read NOTES.md first and continue from where it stopped; do not start over.\n\n"
-        }
-        BuildMode::Fresh => "",
+        BuildMode::Continuing => format!(
+            "Another agent already worked on this and stopped (usually at its usage limit). Read {notes_md} first and continue from where it stopped; do not start over.\n\n"
+        ),
+        BuildMode::Fresh => String::new(),
     };
     let work = match kind {
-        "research" => {
-            "Do the research SPEC.md describes. Read primary sources, and cite every claim with a link. Write the result to REPORT.md: the answer first, then the evidence, then open questions."
-        }
-        "fix" => {
-            "Make the change SPEC.md describes in this repository (this folder is a git worktree on its own branch). Follow the repository's own conventions and run its checks. You may commit to this branch; never push."
-        }
-        _ => {
-            "Build what SPEC.md describes in this folder. Prefer something small that really works over something large that does not."
-        }
+        "research" => format!(
+            "Do the research {spec_md} describes. Read primary sources, and cite every claim with a link. Write the result to REPORT.md: the answer first, then the evidence, then open questions."
+        ),
+        "fix" => format!(
+            "Make the change {spec_md} describes in this repository (this folder is a git worktree on its own branch). Follow the repository's own conventions and run its checks. You may commit to this branch; never push."
+        ),
+        _ => format!(
+            "Build what {spec_md} describes in this folder. Prefer something small that really works over something large that does not."
+        ),
     };
     format!(
-        "{resume}Read TASK.md and SPEC.md. {work}
+        "{resume}Read {task_md} and {spec_md}. {work}
 
-After each milestone, update NOTES.md with what is done, what is next and any open problem, so another agent could take over at any moment. Check that it works: build it, run the tests, or run it. When the task is complete, write DONE.md: what was made, how to try it in one or two commands, what was checked and how, and what is left.
+After each milestone, update {notes_md} with what is done, what is next and any open problem, so another agent could take over at any moment. Check that it works: build it, run the tests, or run it. When the task is complete, write {done_md}: what was made, how to try it in one or two commands, what was checked and how, and what is left.
 
-{RULES}"
+{rules}"
     )
 }
 
@@ -116,11 +128,15 @@ mod tests {
 
     #[test]
     fn prompts_carry_the_rules() {
-        assert!(grill("build").contains("never guess"));
-        assert!(grill("build").contains("Source: guess"));
-        assert!(grill("build").contains("Never git push"));
-        assert!(build("fix", BuildMode::Continuing).starts_with("Another agent"));
-        assert!(build("research", BuildMode::Fresh).contains("REPORT.md"));
+        assert!(grill("build", false).contains("never guess"));
+        assert!(grill("build", false).contains("Source: guess"));
+        assert!(grill("build", false).contains("Never git push"));
+        assert!(grill("fix", true).contains(".sleepytoken/SPEC.md"));
+        let cont = build("fix", BuildMode::Continuing, true);
+        assert!(cont.starts_with("Another agent"));
+        assert!(cont.contains(".sleepytoken/NOTES.md"));
+        assert!(cont.contains(".sleepytoken/DONE.md"));
+        assert!(build("research", BuildMode::Fresh, false).contains("REPORT.md"));
         assert!(pick(&[], 3, &["a".into()], &[]).contains("already picked"));
         assert!(pick(&[], 3, &[], &["old".into()]).contains("already built on earlier nights"));
     }

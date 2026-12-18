@@ -258,7 +258,7 @@ fn pin_text(text: Vec<String>) -> Result<String> {
         let folder = trim_folder(folder.trim());
         let folder = folder.as_str();
         let dir = util::expand(folder);
-        if !dir.join("TASK.md").is_file() {
+        if tasks::find_task_md(&dir).is_none() {
             bail!(
                 "no task to continue at {} (it has no TASK.md)",
                 dir.display()
