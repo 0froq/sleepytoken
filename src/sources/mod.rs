@@ -1170,7 +1170,9 @@ fn ideas_in_lines(
             }
             continue;
         }
-        let item = after_list_marker(line);
+        // `- - - -` or `* * * *` is a thematic break, not a list item: Markdown reads a line that
+        // could be either as a break.
+        let item = after_list_marker(line).filter(|_| !thematic_break(line));
         let unchecked = item.and_then(|rest| {
             // A short Logseq task is left to the line rules below, so it
             // still counts under a heading like `# TODO`, as before.
@@ -2085,6 +2087,23 @@ mod tests {
         assert_eq!(
             items[0].text,
             "Write the release notes for the beta see the changelog"
+        );
+    }
+
+    #[test]
+    fn spaced_thematic_breaks_are_not_list_items() {
+        // A spaced break like `- - - -` or `* * * *` could also start a list item, but Markdown
+        // reads it as a break, so it is no idea under `## Ideas` or in a `[!todo]` callout.
+        let body = "## Ideas\n- Build a sync page for notes\n\n- - - - - - - - - - - -\n* * * * * * * * * * * *\n- * * * stars before words stay an idea\n> [!todo]\n> * * * * * * * * * * * *\n> - Export the weekly report as PDF\n";
+        let items = lines_with_ideas(body, "markdown", "ideas.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Ideas\") Build a sync page for notes",
+                "(under \"Ideas\") * * * stars before words stay an idea",
+                "(under \"Ideas\") Export the weekly report as PDF",
+            ]
         );
     }
 
