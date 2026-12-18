@@ -380,10 +380,12 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
     }
     let files = deduped;
     let mut items = Vec::new();
+    let mut read = 0usize;
     for (path, repo) in &files {
         let Some(body) = util::read_text(path, 2 * 1024 * 1024) else {
             continue;
         };
+        read += 1;
         let when = util::mtime(path).unwrap_or_else(Local::now);
         items.extend(lines_with_ideas(
             &body,
@@ -393,7 +395,7 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             repo.clone(),
         ));
     }
-    (items, files.len())
+    (items, read)
 }
 
 pub fn bear() -> Option<(Vec<Item>, usize)> {
@@ -1189,6 +1191,31 @@ mod tests {
         let (items, files) = markdown(&cfg, &[]);
         assert_eq!((items.len(), files), (1, 1));
         assert_eq!(items[0].text, "Send Acme the new invoice template");
+    }
+
+    #[test]
+    fn markdown_notes_over_2mb_are_not_counted_as_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(
+            notes.join("small.md"),
+            "- [ ] Add a weekly digest of finished tasks\n",
+        )
+        .unwrap();
+        let huge = format!(
+            "- [ ] Sort the web clippings into folders\n{}",
+            "A long web clipping pasted into the note.\n".repeat(60_000)
+        );
+        assert!(huge.len() > 2 * 1024 * 1024);
+        std::fs::write(notes.join("huge.md"), huge).unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            notes.display().to_string()
+        ))
+        .unwrap();
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
     }
 
     #[test]

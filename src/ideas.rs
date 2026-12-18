@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -74,9 +75,30 @@ fn marker_label(line: &str) -> Option<bool> {
 }
 
 pub fn idea_heading(heading: &str) -> bool {
+    static EXCLUDE: OnceLock<Option<Regex>> = OnceLock::new();
+    static NOT_DONE: OnceLock<Option<Regex>> = OnceLock::new();
+    static DONE: OnceLock<Option<Regex>> = OnceLock::new();
     static R: OnceLock<Option<Regex>> = OnceLock::new();
+    if EXCLUDE
+        .get_or_init(|| Regex::new(r"(?i)\b(?:rejected|dropped|discarded|abandoned)\b").ok())
+        .as_ref()
+        .is_some_and(|re| re.is_match(heading))
+    {
+        return false;
+    }
+    let without_not_done = NOT_DONE
+        .get_or_init(|| Regex::new(r"(?i)\bnot\s+done\b").ok())
+        .as_ref()
+        .map_or(Cow::Borrowed(heading), |re| re.replace_all(heading, ""));
+    if DONE
+        .get_or_init(|| Regex::new(r"(?i)\bdone\b").ok())
+        .as_ref()
+        .is_some_and(|re| re.is_match(&without_not_done))
+    {
+        return false;
+    }
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(ideas?|to[- ]?dos?|next steps?|later|someday|backlog|wishlist|follow[- ]?ups?|not done|open questions?|roadmap|plans?)\b")
+        Regex::new(r"(?i)\b(ideas?|to[- ]?dos?|next steps?|later|someday|backlog|wishlist|follow[- ]?ups?|not done|open questions?|roadmap|plans?|fikir(?:ler)?|yap[ıiİ]lacaklar)\b")
             .ok()
     })
     .as_ref()
@@ -378,6 +400,14 @@ mod tests {
             assert!(idea_heading(heading), "{heading} is not an idea heading");
         }
         assert!(!idea_heading("Todoist export"));
+        assert!(!idea_heading("Rejected ideas"));
+        assert!(!idea_heading("Dropped ideas"));
+        assert!(!idea_heading("Done"));
+        assert!(idea_heading("Not done"));
+        for tr in ["Fikir", "Fikirler", "Yapılacaklar", "YAPILACAKLAR"] {
+            assert!(idea_heading(tr), "{tr} should be an idea heading");
+        }
+        assert!(!idea_heading("Fikirlerim"));
     }
 
     #[test]

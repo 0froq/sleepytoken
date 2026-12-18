@@ -1,7 +1,9 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use chrono::{DateTime, Local};
+use regex::Regex;
 
 use crate::agents::Agent;
 use crate::config::Config;
@@ -788,6 +790,66 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
     Cow::Owned(kept.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// True when `line` is a Markdown link reference definition (`[label]: https://...`),
+/// a footnote definition (`[^id]: ...`), a standalone image/embed (`![[...]]` or `![alt](url)`),
+/// or a standalone HTML tag (`<details>`, `</details>`, `<summary>...</summary>`, `<br>`).
+fn non_continuation_line(line: &str) -> bool {
+    static LINK_REF: OnceLock<Option<Regex>> = OnceLock::new();
+    static FOOTNOTE_DEF: OnceLock<Option<Regex>> = OnceLock::new();
+    static STANDALONE_IMG: OnceLock<Option<Regex>> = OnceLock::new();
+    static STANDALONE_HTML: OnceLock<Option<Regex>> = OnceLock::new();
+    if line.starts_with('[') {
+        if FOOTNOTE_DEF
+            .get_or_init(|| Regex::new(r"^\[\^[A-Za-z0-9_-]+\]:").ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+        {
+            return true;
+        }
+        if LINK_REF
+            .get_or_init(|| Regex::new(r"^\[[^\]]+\]:[ \t]+\S").ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+        {
+            return true;
+        }
+    }
+    if line.starts_with("![")
+        && STANDALONE_IMG
+            .get_or_init(|| Regex::new(r"^(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\))$").ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+    {
+        return true;
+    }
+    if line.starts_with('<')
+        && STANDALONE_HTML
+            .get_or_init(|| {
+                Regex::new(
+                    r"(?i)^<(?:[a-z][a-z0-9-]*(?:\s+[^>]*)?/?|/[a-z][a-z0-9-]*|summary(?:\s+[^>]*)?>[^<]*</summary)>$",
+                )
+                .ok()
+            })
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+    {
+        return true;
+    }
+    false
+}
+
+/// Remove inline Markdown footnote references like `[^crdt]` or `[^1]` (and leading spaces).
+fn without_footnotes(text: &str) -> Cow<'_, str> {
+    static FOOTNOTE_REF: OnceLock<Option<Regex>> = OnceLock::new();
+    if !text.contains("[^") {
+        return Cow::Borrowed(text);
+    }
+    FOOTNOTE_REF
+        .get_or_init(|| Regex::new(r"[ \t]*\[\^[A-Za-z0-9_-]+\]").ok())
+        .as_ref()
+        .map_or(Cow::Borrowed(text), |re| re.replace_all(text, ""))
+}
+
 /// A Logseq block property line, like `id:: 6571a2b3-...` or `collapsed:: true`: a name of
 /// letters, digits, `-` or `_`, then `::` and a space or the end of the line. Logseq keeps these
 /// under the block, and they are not part of the task. `see the Foo::bar docs` is not one.
@@ -1078,6 +1140,8 @@ fn ideas_in_lines(
                         || (comments && comment_opener(next).is_some())
                         || heading_text(next).is_some()
                         || thematic_break(next)
+                        || next.starts_with('|')
+                        || non_continuation_line(next)
                         || after_list_marker(next).is_some()
                         || logseq_property(next)
                         || logseq_planning(next)
@@ -1111,6 +1175,7 @@ fn ideas_in_lines(
             // A short Logseq task is left to the line rules below, so it
             // still counts under a heading like `# TODO`, as before.
             rest.strip_prefix("[ ]")
+                .or_else(|| rest.strip_prefix("[/]"))
                 .map(|task| without_task_signs(task.trim()))
                 .or_else(|| {
                     logseq_open_task(rest)
@@ -1129,7 +1194,11 @@ fn ideas_in_lines(
         // A list item struck through whole, `- ~~idea~~` or `- [ ] ~~task~~`, was crossed out:
         // dropped, like a checked box.
         let struck = item.is_some_and(|rest| {
-            let text = rest.strip_prefix("[ ]").unwrap_or(rest).trim();
+            let text = rest
+                .strip_prefix("[ ]")
+                .or_else(|| rest.strip_prefix("[/]"))
+                .unwrap_or(rest)
+                .trim();
             let text = logseq_open_task(text).unwrap_or(text);
             text.len() > 4
                 && text.starts_with("~~")
@@ -1183,6 +1252,7 @@ fn ideas_in_lines(
                 || heading_text(next).is_some()
                 || thematic_break(next)
                 || next.starts_with('|')
+                || non_continuation_line(next)
                 || after_list_marker(next).is_some()
                 || logseq_property(next)
                 || logseq_planning(next)
@@ -1202,6 +1272,10 @@ fn ideas_in_lines(
         if block_ids {
             let kept = start + without_block_id(&text[start..]).len();
             text.truncate(kept);
+        }
+        if let Cow::Owned(cleaned) = without_footnotes(&text[start..]) {
+            text.truncate(start);
+            text.push_str(cleaned.trim_end());
         }
         out.push(Item {
             source: source.to_string(),
@@ -1384,6 +1458,42 @@ mod tests {
                 "Record the demo video at night",
                 "Add a weekly digest of finished tasks",
             ]
+        );
+
+        // Obsidian in-progress `- [/]` is an open task (#490).
+        let body = "# Week 50\n- [/] Write the importer for the old Evernote export\n- [ ] Add a weekly digest of finished tasks\n";
+        let items = lines_with_ideas(body, "markdown", "week.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Week 50\") Write the importer for the old Evernote export",
+                "(under \"Week 50\") Add a weekly digest of finished tasks",
+            ]
+        );
+
+        // Link reference definitions, standalone images/embeds, standalone HTML tags, and
+        // footnote definitions end a task; footnote references are stripped (#478, #479, #481, #482).
+        let body = "- [ ] Write the release notes for the beta, see [the plan][plan]\n[plan]: https://example.com/beta-plan\n- [ ] Redraw the onboarding flow for the mobile app\n![[onboarding-sketch.png]]\n- [ ] Fix the cropped logo on the pricing page\n![logo](assets/logo-cropped.png)\n- [ ] Read the paper on CRDT text editing[^crdt]\n[^crdt]: Kleppmann et al, 2019.\n- [ ] Compare the two sync engines[^1] for the notes app\n";
+        let items = lines_with_ideas(body, "markdown", "extra.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Write the release notes for the beta, see [the plan][plan]",
+                "Redraw the onboarding flow for the mobile app",
+                "Fix the cropped logo on the pricing page",
+                "Read the paper on CRDT text editing",
+                "Compare the two sync engines for the notes app",
+            ]
+        );
+
+        let body = "## Ideas\n<details>\n<summary>Blog</summary>\n\n- port the old blog posts to the new theme\n</details>\n";
+        let items = lines_with_ideas(body, "markdown", "later.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["(under \"Ideas\") port the old blog posts to the new theme"]
         );
 
         // A table row ends a task, but an inline pipe is part of the text (#480).
