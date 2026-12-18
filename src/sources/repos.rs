@@ -161,6 +161,7 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
                     .any(|dir| dir.ends_with("Pods") || dir.ends_with("Carthage/Checkouts"))
                 || file.ends_with(".min.js")
                 || file.ends_with(".min.css")
+                || file.ends_with(".map")
             {
                 continue;
             }
@@ -192,7 +193,7 @@ fn todo_text(line: &str) -> &str {
         .min()
         .unwrap_or(0);
     let text = &line[start..];
-    let end = ["*/", "-->"]
+    let end = ["*/", "-->", "#}", "--}}", "%>", "*)"]
         .iter()
         .filter_map(|mark| text.find(mark))
         .min()
@@ -215,27 +216,42 @@ pub fn aider(repos: &[PathBuf], days: u32) -> (Vec<Item>, usize) {
         // cannot be read, keep the file's modified time.
         let modified = util::mtime(&path).unwrap_or_else(Local::now);
         let mut when = modified;
-        for line in body.lines() {
-            if let Some(started) = line.strip_prefix("# aider chat started at ") {
-                when = aider_session_start(started).unwrap_or(modified);
-                continue;
+        let mut pending: Vec<&str> = Vec::new();
+        let mut flush = |pending: &mut Vec<&str>, when: DateTime<Local>| {
+            if pending.is_empty() {
+                return;
             }
-            let Some(text) = line.strip_prefix("#### ") else {
-                continue;
-            };
-            let weight = ideas::marker_weight(text);
+            let text = pending.join(" ");
+            pending.clear();
+            let weight = ideas::marker_weight(&text);
             if weight >= 1.5 {
                 items.push(Item {
                     source: "aider session".into(),
                     location: util::tilde(&path),
-                    text: util::cut(text, 500),
+                    text: util::cut(&text, 500),
                     when,
                     repo: Some(repo.clone()),
                     weight,
                     ended_with: None,
                 });
             }
+        };
+        for line in body.lines() {
+            if let Some(started) = line.strip_prefix("# aider chat started at ") {
+                flush(&mut pending, when);
+                when = aider_session_start(started).unwrap_or(modified);
+                continue;
+            }
+            if let Some(text) = line.strip_prefix("#### ") {
+                let part = text.trim();
+                if !part.is_empty() {
+                    pending.push(part);
+                }
+            } else {
+                flush(&mut pending, when);
+            }
         }
+        flush(&mut pending, when);
     }
     (items, found)
 }
@@ -522,6 +538,12 @@ mod tests {
             "/* TODO: remove the legacy grid fallback for old browsers */\n",
         )
         .unwrap();
+        std::fs::create_dir_all(repo.join("dist")).unwrap();
+        std::fs::write(
+            repo.join("dist/app.js.map"),
+            r#"{"version":3,"sources":["../src/app.ts"],"sourcesContent":["// TODO: cache the parsed config between calls to load\n"],"mappings":"AAAA"}"#,
+        )
+        .unwrap();
         std::fs::write(
             repo.join("main.rs"),
             "// TODO: add exponential backoff for failed webhook requests\n",
@@ -561,6 +583,35 @@ mod tests {
             todo_text("/** TODO: drop the old grid after the launch **/ grid();"),
             "TODO: drop the old grid after the launch"
         );
+        assert_eq!(
+            todo_text("{# TODO: add pagination to the archive list #}"),
+            "TODO: add pagination to the archive list"
+        );
+        assert_eq!(
+            todo_text("{{!-- TODO: show the author avatar next to the name --}}"),
+            "TODO: show the author avatar next to the name"
+        );
+        assert_eq!(
+            todo_text("<%# TODO: move the footer links into a partial %>"),
+            "TODO: move the footer links into a partial"
+        );
+        assert_eq!(
+            todo_text("(* TODO: handle the empty list case in the parser *)"),
+            "TODO: handle the empty list case in the parser"
+        );
+    }
+
+    #[test]
+    fn aider_multiline_request_is_joined_before_scoring() {
+        let (items, _) = aider_items(
+            "\n# aider chat started at 2026-12-15 22:10:00\n\n#### we should build a plugin system for the exporters  \n#### so that people can add their own formats  \n#### without touching the core crate\n\nSure, here is a plan.\n\n#### maybe we should also export CSV files later\n",
+        );
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items[0].text,
+            "we should build a plugin system for the exporters so that people can add their own formats without touching the core crate"
+        );
+        assert_eq!(items[1].text, "maybe we should also export CSV files later");
     }
 
     fn aider_items(history: &str) -> (Vec<Item>, DateTime<Local>) {

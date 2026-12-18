@@ -706,15 +706,11 @@ fn checkbox_lines(
             Some(_) => continue,
             // A bare label such as `Next steps:` is not an idea by itself.
             None if ideas::starts_like_idea(line) => {
-                let marker = if under_ideas {
-                    list_item(raw).unwrap_or(line)
-                } else {
-                    line
-                };
+                let marker = list_item(raw).unwrap_or(line);
                 if label_text(marker).chars().count() < 8 {
                     continue;
                 }
-                (line, 2.5)
+                (marker, 2.5)
             }
             None if under_ideas => {
                 let Some(text) = plain_idea(raw) else {
@@ -1213,6 +1209,15 @@ Pro covers teams up to five people, with a trial of seven days.
                 "(under \"Tasks\") Publish the manual",
                 "(under \"Tasks\") Counter set box item",
                 "(under \"Tasks\") Write the release notes covering the billing switch",
+            ]
+        );
+
+        let kite = "* Project kite\n- Next steps:\n- Idea: a kite designer app for the beach\n- [ ] Order the carbon rods for the new kite frame\n";
+        assert_eq!(
+            texts(kite),
+            [
+                "(under \"Project kite\") Idea: a kite designer app for the beach",
+                "(under \"Project kite\") Order the carbon rods for the new kite frame",
             ]
         );
     }
