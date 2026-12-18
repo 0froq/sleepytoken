@@ -111,7 +111,6 @@ const BUILTINS: &[Builtin] = &[
         limits: &[
             r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
             r#"(?i)(?:"RESOURCE_EXHAUSTED"|RESOURCE_EXHAUSTED:)"#,
-            r"(?i)(?:5-hour|five[- ]hour) limit",
         ],
         sessions: &[
             (
@@ -642,7 +641,23 @@ command = ["/bin/echo"]
                 "{name}"
             );
             assert!(
+                !matcher.hit(
+                    "Uploads now stop after a 5-hour limit of inactivity. Tests pass.",
+                    crate::limits::ExitStatus::Ok,
+                    "Uploads now stop after a 5-hour limit of inactivity. Tests pass.".len() as u64,
+                ),
+                "{name}"
+            );
+            assert!(
                 matcher.hit("Quota limit reached", crate::limits::ExitStatus::Failed, 19),
+                "{name}"
+            );
+            assert!(
+                matcher.hit(
+                    "5-hour limit reached",
+                    crate::limits::ExitStatus::Failed,
+                    20
+                ),
                 "{name}"
             );
             assert!(
