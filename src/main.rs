@@ -462,6 +462,10 @@ fn real_main(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             ui::banner(env!("CARGO_PKG_VERSION"));
+            // An account the config names wrongly is left out of the list below: say why.
+            for (name, msg) in agents::account_problems(&cfg, |k| std::env::var(k).ok()) {
+                ui::safe_println!("  {} {}", ui::bold(&format!("{name:<8}")), ui::amber(&msg));
+            }
             for agent in agents::with_disabled(&cfg) {
                 if agents::is_disabled(&cfg, &agent.name) {
                     ui::safe_println!(

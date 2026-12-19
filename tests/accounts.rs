@@ -77,3 +77,23 @@ fn config_shows_an_account_and_a_folder_that_is_missing() {
     assert!(output.status.success(), "{stdout}");
     assert!(!stdout.contains("config_dir not found"), "{stdout}");
 }
+
+/// `status` still lists the other agents, and says why the account is missing.
+#[test]
+fn status_names_a_rejected_account() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[agents.work]\nlike = \"clod\"\nconfig_dir = \"~/.work\"\n",
+    )
+    .unwrap();
+    let output = run(root.path(), &config, &["status"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("like = \"clod\" is not a built-in agent"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("claude"), "{stdout}");
+}

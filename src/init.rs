@@ -392,10 +392,8 @@ fn format_show_with(
         // `agents::all` leaves out disabled agents, so check the config first: a picker
         // turned off is disabled, not unknown. A table that is neither a built-in nor
         // has a command names no agent at all, even when it says `enabled = false`.
-        let over = cfg.agents.get(picker);
-        let disabled = over.is_some_and(|o| o.enabled == Some(false))
-            && (agents::is_builtin(picker)
-                || over.is_some_and(|o| o.command.as_ref().is_some_and(|cmd| !cmd.is_empty())));
+        let disabled = agents::is_disabled(cfg, picker)
+            && agents::with_disabled(cfg).iter().any(|a| &a.name == picker);
         let note = if disabled {
             format!(" {}", ui::amber("(disabled, not used)"))
         } else {
@@ -432,11 +430,7 @@ fn format_show_with(
     // separately: they are real agents, not unknown sources (#316). A table that is
     // neither a built-in agent nor has a command is not an agent at all.
     let disabled_agent = |name: &str| {
-        cfg.agents.get(name).is_some_and(|over| {
-            over.enabled == Some(false)
-                && (agents::is_builtin(name)
-                    || over.command.as_ref().is_some_and(|cmd| !cmd.is_empty()))
-        })
+        agents::is_disabled(cfg, name) && agents::with_disabled(cfg).iter().any(|a| a.name == name)
     };
     let marked = |names: &[String]| {
         names
@@ -1341,5 +1335,20 @@ limit_patterns = ["", "out of tokens"]
         let missing_s = tmp.path().join("missing").to_string_lossy().into_owned();
         let kept = existing_note_dirs(&[notes_s.as_str(), alias_s.as_str(), missing_s.as_str()]);
         assert_eq!(kept, vec![notes_s]);
+    }
+
+    #[test]
+    fn a_disabled_account_is_a_known_agent_not_an_unknown_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "picker = \"work\"\n[sources]\nskip = [\"work\"]\n\
+             [agents.work]\nlike = \"claude\"\nconfig_dir = '{}'\nenabled = false\n",
+            tmp.path().display()
+        ))
+        .unwrap();
+        let shown = show(&cfg, None).unwrap();
+        assert!(shown.contains("(disabled, not used)"), "{shown}");
+        assert!(shown.contains("(agent disabled)"), "{shown}");
+        assert!(!shown.contains("unknown"), "{shown}");
     }
 }

@@ -454,16 +454,20 @@ fn home_of(name: &str, over: &AgentOverride) -> Result<Home, String> {
     })
 }
 
-/// Folders compared as paths: the same place written two ways (a trailing `/`, `\` for `/`, or
-/// capitals on Windows) is one folder.
+/// Folders compared as paths: the same place written two ways (a trailing `/`, a `.` part, a
+/// symlink, `\` for `/` or capitals on Windows) is one folder. A folder that is not there yet
+/// is compared as written.
 fn same_folder_key(dir: &str) -> String {
-    let key = dir.replace('\\', "/");
-    let key = key.trim_end_matches('/');
-    if cfg!(windows) {
-        key.to_lowercase()
+    let path = Path::new(dir);
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.components().collect());
+    let key = resolved.to_string_lossy().into_owned();
+    // `\` separates folders only on Windows: elsewhere it is part of a name.
+    let key = if cfg!(windows) {
+        key.replace('\\', "/").to_lowercase()
     } else {
-        key.to_string()
-    }
+        key
+    };
+    key.trim_end_matches('/').to_string()
 }
 
 /// What is wrong with the account settings (`like`, `config_dir`) of the enabled agents in the
@@ -1273,5 +1277,54 @@ command = ["/bin/echo"]
             assert!(all.iter().all(|a| a.like.is_none() && a.env.is_empty()));
         }
         assert_eq!(with_disabled(&Config::default()).len(), BUILTINS.len());
+    }
+
+    #[test]
+    fn the_same_folder_written_two_ways_is_one_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        let spellings = [
+            format!("{dir}{sep}."),
+            format!("{dir}{sep}sub{sep}.."),
+            format!("{dir}{sep}"),
+        ];
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        for other in spellings {
+            let cfg = cfg_from(&format!(
+                "[agents.a]\nlike = \"claude\"\nconfig_dir = '{dir}'\n\
+                 [agents.b]\nlike = \"claude\"\nconfig_dir = '{other}'\n"
+            ));
+            assert!(problem(&cfg).contains("folder a uses too"), "{other}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_folder_is_that_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}'\n",
+            real.display(),
+            link.display()
+        ));
+        assert!(problem(&cfg).contains("folder a uses too"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_unix_folder_name_is_part_of_the_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_string_lossy().into_owned();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{base}/x\\y'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{base}/x/y'\n"
+        ));
+        assert_eq!(problem(&cfg), "");
     }
 }
