@@ -97,3 +97,24 @@ fn status_names_a_rejected_account() {
     );
     assert!(stdout.contains("claude"), "{stdout}");
 }
+
+#[test]
+fn status_lists_an_account_on_a_shared_folder_only_as_a_problem() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    let dir = root.path().join("shared");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{d}'\n[agents.b]\nlike = \"claude\"\nconfig_dir = '{d}'\n",
+            d = dir.display()
+        ),
+    )
+    .unwrap();
+    let output = run(root.path(), &config, &["status", "--json"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("\"name\": \"a\""), "{stdout}");
+    assert!(!stdout.contains("\"name\": \"b\""), "{stdout}");
+}

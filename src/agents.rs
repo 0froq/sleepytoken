@@ -355,7 +355,10 @@ fn make(b: &Builtin, name: &str, home: Option<&Home>) -> Agent {
             .iter()
             .map(|(dir, exts, contains)| SessionDir {
                 dir: match home {
-                    Some(h) => moved_home(dir, |key| (key == h.var).then(|| h.dir.clone())),
+                    Some(h) => match dir.strip_prefix(h.default) {
+                        Some(rest) => format!("{}{rest}", trim_separators(&h.dir)),
+                        None => dir.to_string(),
+                    },
                     None => moved_home(dir, |key| std::env::var(key).ok()),
                 },
                 exts: exts.iter().map(|s| s.to_string()).collect(),
@@ -378,7 +381,18 @@ fn make(b: &Builtin, name: &str, home: Option<&Home>) -> Agent {
 struct Home {
     base: &'static str,
     var: &'static str,
+    /// Where the built-in agent keeps its files when it is not moved, like `~/.claude`.
+    default: &'static str,
     dir: String,
+}
+
+/// `dir` without the `/` that ends it (and `\\` on Windows). A `\\` on Unix is part of a name.
+fn trim_separators(dir: &str) -> &str {
+    if cfg!(windows) {
+        dir.trim_end_matches(['/', '\\'])
+    } else {
+        dir.trim_end_matches('/')
+    }
 }
 
 /// The variable that moves the files of a built-in agent, if sleepytoken can set one.
@@ -431,7 +445,11 @@ fn home_of(name: &str, over: &AgentOverride) -> Result<Home, String> {
     if dir.trim().is_empty() {
         return Err("config_dir must name a folder, like \"~/.claude-work\"".into());
     }
-    let path = util::expand(dir.trim());
+    if dir.contains('\0') {
+        return Err("config_dir cannot contain a NUL character".into());
+    }
+    // As written: a folder name can end in a space or a backslash.
+    let path = util::expand(dir);
     if !path.is_absolute() {
         return Err(format!(
             "config_dir must be an absolute folder or start with ~/ (got \"{dir}\"): the agent runs in the task folder"
@@ -450,18 +468,51 @@ fn home_of(name: &str, over: &AgentOverride) -> Result<Home, String> {
     Ok(Home {
         base: builtin.name,
         var,
+        default: if builtin.name == "claude" {
+            "~/.claude"
+        } else {
+            "~/.codex"
+        },
         dir: path.to_string_lossy().into_owned(),
     })
 }
 
-/// Folders compared as paths: the same place written two ways (a trailing `/`, a `.` part, a
-/// symlink, `\` for `/` or capitals on Windows) is one folder. A folder that is not there yet
-/// is compared as written.
+/// Folders compared as paths: the same place written two ways (a trailing `/`, `.` and `..`
+/// parts, a symlink, `\\` for `/` or capitals on Windows) is one folder. A folder that is not there
+/// yet is compared by its nearest folder that is, resolved, and the rest as written.
 fn same_folder_key(dir: &str) -> String {
     let path = Path::new(dir);
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.components().collect());
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| {
+        let mut rest = Vec::new();
+        let mut lexical = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir if lexical.file_name().is_some() => {
+                    lexical.pop();
+                }
+                other => lexical.push(other),
+            }
+        }
+        let mut head = lexical.clone();
+        let mut found = None;
+        while let Some(name) = head.file_name().map(|n| n.to_owned()) {
+            head.pop();
+            rest.push(name);
+            if let Ok(real) = std::fs::canonicalize(&head) {
+                found = Some(real);
+                break;
+            }
+        }
+        match found {
+            Some(mut real) => {
+                real.extend(rest.iter().rev());
+                real
+            }
+            None => lexical,
+        }
+    });
     let key = resolved.to_string_lossy().into_owned();
-    // `\` separates folders only on Windows: elsewhere it is part of a name.
+    // `\\` separates folders only on Windows: elsewhere it is part of a name.
     let key = if cfg!(windows) {
         key.replace('\\', "/").to_lowercase()
     } else {
@@ -486,6 +537,10 @@ pub fn account_problems(
             continue;
         }
         match home_of(name, over) {
+            Ok(h) if Path::new(&h.dir).exists() && !Path::new(&h.dir).is_dir() => problems.push((
+                name.clone(),
+                format!("config_dir {} is a file, not a folder", h.dir),
+            )),
             Ok(h) => homes.push((name.clone(), h.base, h.dir)),
             Err(msg) => problems.push((name.clone(), msg)),
         }
@@ -498,7 +553,7 @@ pub fn account_problems(
         }
         let Some(var) = home_var(base) else { continue };
         let default = match env(var).filter(|v| !v.trim().is_empty()) {
-            Some(dir) => util::expand(dir.trim()),
+            Some(dir) => util::expand(&dir),
             None => util::expand(&format!("~/.{base}")),
         };
         seen.push((
@@ -1326,5 +1381,82 @@ command = ["/bin/echo"]
              [agents.b]\nlike = \"claude\"\nconfig_dir = '{base}/x/y'\n"
         ));
         assert_eq!(problem(&cfg), "");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_yet_is_compared_without_its_dot_dot_parts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{dir}{sep}new'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{dir}{sep}x{sep}..{sep}new'\n"
+        ));
+        assert!(problem(&cfg).contains("folder a uses too"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_parent_is_that_parent_for_a_folder_not_there_yet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}/new'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}/new'\n",
+            real.display(),
+            link.display()
+        ));
+        assert!(problem(&cfg).contains("folder a uses too"));
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}/one'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}/two'\n",
+            real.display(),
+            link.display()
+        ));
+        assert_eq!(problem(&cfg), "");
+    }
+
+    #[test]
+    fn a_config_dir_that_is_a_file_or_has_a_nul_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{}'", file.display()),
+        );
+        assert!(
+            problem(&cfg).contains("is a file, not a folder"),
+            "{}",
+            problem(&cfg)
+        );
+        let base = tmp.path().to_string_lossy().into_owned().replace('\\', "/");
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = \"{base}/a\\u0000b\""),
+        );
+        assert!(problem(&cfg).contains("NUL"), "{}", problem(&cfg));
+        assert!(!all(&cfg).iter().any(|a| a.name == "claude-work"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_is_kept_as_written_even_with_a_trailing_space_or_backslash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_string_lossy().into_owned();
+        for name in ["work ", "work\\"] {
+            let dir = format!("{base}/{name}");
+            let cfg = account(
+                "claude-work",
+                &format!("like = \"claude\"\nconfig_dir = '{dir}'"),
+            );
+            let all = all(&cfg);
+            let work = find(&all, "claude-work");
+            assert_eq!(work.env[0].1, dir);
+            assert_eq!(work.sessions[0].dir, format!("{dir}/projects"));
+        }
     }
 }
