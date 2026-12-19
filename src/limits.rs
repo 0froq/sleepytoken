@@ -170,7 +170,7 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let clock = re(
         &CLOCK,
-        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?:\s*\(([^()\s]+)\)|\s+([a-z]+/[a-z0-9_+\-/]+)\b)?",
+        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?:\s*\(([^()\s]+)\)|\s+([a-z]+/[a-z0-9_+\-/]+)\b|\s+(utc|gmt|[ecmp][sd]?t)\b)?",
     )?;
     let c = clock.captures_iter(text).last()?;
     let mut hour: u32 = c[4].parse().ok()?;
@@ -189,11 +189,30 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
     let zone = c
         .get(7)
         .or(c.get(8))
-        .and_then(|z| z.as_str().parse::<chrono_tz::Tz>().ok());
+        .or(c.get(9))
+        .and_then(|z| named_zone(z.as_str()));
     match zone {
         Some(tz) => clock_reset(&tz, &c, time, now),
         None => clock_reset(&Local, &c, time, now),
     }
+}
+
+/// An IANA zone name, or one of the abbreviations limit messages use: `UTC`, `GMT`, and
+/// the US zones `ET`/`EST`/`EDT`, `CT`, `MT` and `PT`, read with daylight saving as the
+/// matching city keeps it.
+fn named_zone(name: &str) -> Option<chrono_tz::Tz> {
+    use chrono_tz::America::{Chicago, Denver, Los_Angeles, New_York};
+    if let Ok(tz) = name.parse::<chrono_tz::Tz>() {
+        return Some(tz);
+    }
+    Some(match name.to_ascii_uppercase().as_str() {
+        "UTC" | "GMT" | "Z" => chrono_tz::UTC,
+        "ET" | "EST" | "EDT" => New_York,
+        "CT" | "CST" | "CDT" => Chicago,
+        "MT" | "MST" | "MDT" => Denver,
+        "PT" | "PST" | "PDT" => Los_Angeles,
+        _ => return None,
+    })
 }
 
 fn dated_deadline(c: &regex::Captures) -> Option<DateTime<Local>> {
@@ -750,6 +769,24 @@ mod tests {
                 "resets 3pm (UTC)",
                 zoned(chrono_tz::UTC, 2026, 12, 8, 15, 0),
             ),
+            (
+                "Usage limit reached. Resets at 3:00 PM UTC.",
+                zoned(chrono_tz::UTC, 2026, 12, 8, 15, 0),
+            ),
+            (
+                "limit resets at 9am PT",
+                zoned(chrono_tz::America::Los_Angeles, 2026, 12, 8, 9, 0),
+            ),
+            ("try again at 5pm EST", zoned(New_York, 2026, 12, 8, 17, 0)),
+            (
+                "resets 4pm (PT)",
+                zoned(chrono_tz::America::Los_Angeles, 2026, 12, 8, 16, 0),
+            ),
+            (
+                "resets Jan 2, 2027 at 9am CT",
+                zoned(chrono_tz::America::Chicago, 2027, 1, 2, 9, 0),
+            ),
+            ("resets 7pm GMT", zoned(chrono_tz::UTC, 2026, 12, 8, 19, 0)),
         ] {
             assert_eq!(parse_reset(text, now), Some(want), "{text}");
         }
@@ -764,6 +801,9 @@ mod tests {
             Some(at(15, 0))
         );
         assert_eq!(parse_reset("resets 3pm (local time)", now), Some(at(15, 0)));
+        // Abbreviations that name more than one zone are not guessed.
+        assert_eq!(parse_reset("resets 3pm IST", now), Some(at(15, 0)));
+        assert_eq!(parse_reset("resets 3pm etc", now), Some(at(15, 0)));
         assert_eq!(
             parse_reset("resets Dec 15, 9am", now),
             Some(Local.with_ymd_and_hms(2026, 12, 15, 9, 0, 0).unwrap())
