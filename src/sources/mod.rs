@@ -1,7 +1,9 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use chrono::{DateTime, Local};
+use regex::Regex;
 
 use crate::agents::Agent;
 use crate::config::Config;
@@ -164,10 +166,7 @@ fn code_fence(line: &str) -> Option<(&str, &str)> {
     (width >= 3 && (marker != b'`' || !info.contains('`'))).then_some((&line[..width], info))
 }
 
-/// The text of a Markdown heading: 1 to 6 `#` marks, then a space or the end of the line.
-/// `#work` or `#project/sleepytoken` is an Obsidian or Logseq tag, not a heading. The name is
-/// what a reader sees: see [`plain_heading`].
-fn heading_text(line: &str) -> Option<String> {
+fn heading_level_and_text(line: &str) -> Option<(u8, String)> {
     let marks = line.bytes().take_while(|&b| b == b'#').count();
     let rest = &line[marks..];
     if !(1..=6).contains(&marks) || !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
@@ -178,11 +177,19 @@ fn heading_text(line: &str) -> Option<String> {
     let text = rest.trim_end();
     let closing = text.bytes().rev().take_while(|&b| b == b'#').count();
     let before = &text[..text.len() - closing];
-    if closing > 0 && before.ends_with([' ', '\t']) {
-        Some(plain_heading(before.trim()))
+    let title = if closing > 0 && before.ends_with([' ', '\t']) {
+        plain_heading(before.trim())
     } else {
-        Some(plain_heading(text.trim()))
-    }
+        plain_heading(text.trim())
+    };
+    Some((marks as u8, title))
+}
+
+/// The text of a Markdown heading: 1 to 6 `#` marks, then a space or the end of the line.
+/// `#work` or `#project/sleepytoken` is an Obsidian or Logseq tag, not a heading. The name is
+/// what a reader sees: see [`plain_heading`].
+fn heading_text(line: &str) -> Option<String> {
+    heading_level_and_text(line).map(|(_, text)| text)
 }
 
 /// A heading as it reads: without the `**`, `__`, `*` or `_` around its words, and with a wiki
@@ -602,6 +609,29 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         }
         Some(end)
     }
+    // An Obsidian Reminder plugin timestamp `(@2026-12-18)` or `(@2026-12-18 10:00)`.
+    fn reminder_len(rest: &str) -> Option<usize> {
+        let after_at = rest.strip_prefix("(@")?;
+        let d_len = date_len(after_at)?;
+        let mut pos = 2 + d_len;
+        let after_date = &rest[pos..];
+        let trimmed = after_date.trim_start_matches([' ', '\t']);
+        if trimmed.len() < after_date.len()
+            && let Some(time) = trimmed.get(..5)
+        {
+            let tb = time.as_bytes();
+            if tb[0].is_ascii_digit()
+                && tb[1].is_ascii_digit()
+                && tb[2] == b':'
+                && tb[3].is_ascii_digit()
+                && tb[4].is_ascii_digit()
+                && !trimmed[5..].starts_with(|c: char| c.is_ascii_digit())
+            {
+                pos += (after_date.len() - trimmed.len()) + 5;
+            }
+        }
+        rest[pos..].starts_with(')').then_some(pos + 1)
+    }
     // A Dataview inline field, `[due:: 2026-12-18]` or `(repeat:: every day)`: a name of
     // letters, digits, `-` or `_`, then `::`, a space and a value up to the closing
     // bracket. `[draft]`, `[[Page]]` and `(see the Foo::bar docs)` are not fields.
@@ -621,7 +651,22 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         }
         let after_name = inner[name_len..].strip_prefix("::")?;
         let value = after_name.strip_prefix([' ', '\t'])?;
-        let end = value.find(close)?;
+        // The value may hold nested brackets of the same kind, like a link:
+        // `[project:: [[Blog]]]` ends at the last `]`, not the first.
+        let mut depth = 1usize;
+        let mut end = None;
+        for (i, ch) in value.char_indices() {
+            if ch == open {
+                depth += 1;
+            } else if ch == close {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+            }
+        }
+        let end = end?;
         if value[..end].trim().is_empty() {
             return None;
         }
@@ -645,8 +690,14 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             return None;
         }
         let mut rest = &rest[len..];
-        while let Some(next) = rest.strip_prefix(',').filter(|next| id_len(next) > 0) {
-            len += 1 + id_len(next);
+        // Obsidian Tasks allows spaces around the commas: `⛔ beta1, blog2`.
+        while let Some(next) = rest
+            .trim_start_matches([' ', '\t'])
+            .strip_prefix(',')
+            .map(|next| next.trim_start_matches([' ', '\t']))
+            .filter(|next| id_len(next) > 0)
+        {
+            len += rest.len() - next.len() + id_len(next);
             rest = &next[id_len(next)..];
         }
         Some(len)
@@ -676,6 +727,27 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         let after = &rest[c.len_utf8()..];
+        // A field-shaped example inside a code span is content, not metadata:
+        // "Document `[due:: tomorrow]` syntax" keeps its example.
+        if c == '`' {
+            let ticks = rest.bytes().take_while(|b| *b == b'`').count();
+            let body = &rest[ticks..];
+            let mut scan = body;
+            let mut span_len = None;
+            while let Some(i) = scan.find('`') {
+                let run = scan[i..].bytes().take_while(|b| *b == b'`').count();
+                if run == ticks {
+                    span_len = Some(ticks + (body.len() - scan.len()) + i + run);
+                    break;
+                }
+                scan = &scan[i + run..];
+            }
+            if let Some(n) = span_len {
+                kept.push_str(&rest[..n]);
+                rest = &rest[n..];
+                continue;
+            }
+        }
         let dropped = if PRIORITY_SIGNS.contains(&c) {
             Some(after_sign(after))
         } else if c == RECURRENCE_SIGN {
@@ -692,8 +764,12 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         } else if c == DONE_SIGN {
             let spaced = after_sign(after).trim_start_matches([' ', '\t']);
             done_action_len(spaced).map(|n| &spaced[n..])
-        } else if c == '[' || c == '(' {
+        } else if c == '[' {
             dataview_field_len(rest).map(|n| &rest[n..])
+        } else if c == '(' {
+            reminder_len(rest)
+                .or_else(|| dataview_field_len(rest))
+                .map(|n| &rest[n..])
         } else {
             None
         };
@@ -712,6 +788,66 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     Cow::Owned(kept.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// True when `line` is a Markdown link reference definition (`[label]: https://...`),
+/// a footnote definition (`[^id]: ...`), a standalone image/embed (`![[...]]` or `![alt](url)`),
+/// or a standalone HTML tag (`<details>`, `</details>`, `<summary>...</summary>`, `<br>`).
+fn non_continuation_line(line: &str) -> bool {
+    static LINK_REF: OnceLock<Option<Regex>> = OnceLock::new();
+    static FOOTNOTE_DEF: OnceLock<Option<Regex>> = OnceLock::new();
+    static STANDALONE_IMG: OnceLock<Option<Regex>> = OnceLock::new();
+    static STANDALONE_HTML: OnceLock<Option<Regex>> = OnceLock::new();
+    if line.starts_with('[') {
+        if FOOTNOTE_DEF
+            .get_or_init(|| Regex::new(r"^\[\^[A-Za-z0-9_-]+\]:").ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+        {
+            return true;
+        }
+        if LINK_REF
+            .get_or_init(|| Regex::new(r"^\[[^\]]+\]:[ \t]+\S").ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+        {
+            return true;
+        }
+    }
+    if line.starts_with("![")
+        && STANDALONE_IMG
+            .get_or_init(|| Regex::new(r"^(?:!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\))$").ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+    {
+        return true;
+    }
+    if line.starts_with('<')
+        && STANDALONE_HTML
+            .get_or_init(|| {
+                Regex::new(
+                    r"(?i)^<(?:[a-z][a-z0-9-]*(?:\s+[^>]*)?/?|/[a-z][a-z0-9-]*|summary(?:\s+[^>]*)?>[^<]*</summary)>$",
+                )
+                .ok()
+            })
+            .as_ref()
+            .is_some_and(|re| re.is_match(line))
+    {
+        return true;
+    }
+    false
+}
+
+/// Remove inline Markdown footnote references like `[^crdt]` or `[^1]` (and leading spaces).
+fn without_footnotes(text: &str) -> Cow<'_, str> {
+    static FOOTNOTE_REF: OnceLock<Option<Regex>> = OnceLock::new();
+    if !text.contains("[^") {
+        return Cow::Borrowed(text);
+    }
+    FOOTNOTE_REF
+        .get_or_init(|| Regex::new(r"[ \t]*\[\^[A-Za-z0-9_-]+\]").ok())
+        .as_ref()
+        .map_or(Cow::Borrowed(text), |re| re.replace_all(text, ""))
 }
 
 /// A Logseq block property line, like `id:: 6571a2b3-...` or `collapsed:: true`: a name of
@@ -815,7 +951,7 @@ pub fn bear_lines_with_ideas(
     when: DateTime<Local>,
     repo: Option<PathBuf>,
 ) -> Vec<Item> {
-    ideas_in_lines(body, source, location, when, repo, true, false)
+    ideas_in_lines(body, source, location, when, repo, false, false)
 }
 
 /// Like [`lines_with_ideas`] for plain text, such as Apple Notes, where
@@ -854,7 +990,11 @@ fn ideas_in_lines(
     // Some Windows editors put a byte order mark in front of the file.
     let body = body.strip_prefix('\u{feff}').unwrap_or(body);
     let lines: Vec<&str> = body.lines().collect();
-    let mut heading = String::new();
+    let mut headings: Vec<(u8, String)> = Vec::new();
+    let set_heading = |headings: &mut Vec<(u8, String)>, level: u8, title: String| {
+        headings.retain(|(l, _)| *l < level);
+        headings.push((level, title));
+    };
     let mut open_fence: Option<(usize, String)> = None;
     let mut open_org_block: Option<(usize, String)> = None;
     let mut open_comment = None;
@@ -945,37 +1085,99 @@ fn ideas_in_lines(
             todo_callout = is_todo_callout(line).then_some(depth);
         }
         // A heading inside a quote must not change the surrounding note's heading.
-        if depth == 0
-            && let Some(h) = heading_text(line)
-        {
-            heading = h;
+        let heading_hit = if depth == 0 {
+            if let Some((level, h)) = heading_level_and_text(line) {
+                Some((level, h, false))
+            } else if let Some((level, h)) =
+                after_list_marker(line).and_then(heading_level_and_text)
+            {
+                // In Logseq every line is a block, so a heading is a list item: `- ## Ideas`,
+                // with its children indented under it. A tag like `- #work` is not a heading.
+                Some((level, h, false))
+            } else if after_list_marker(line).is_none()
+                && let Some(next) = lines.get(i + 1)
+                && {
+                    let next = next.trim();
+                    !next.is_empty()
+                        && (next.chars().all(|c| c == '=') || next.chars().all(|c| c == '-'))
+                }
+            {
+                let level = if lines[i + 1].trim().starts_with('=') {
+                    1
+                } else {
+                    2
+                };
+                skip_next = true;
+                Some((level, plain_heading(line), true))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some((level, h, is_setext)) = heading_hit {
+            let parent = headings
+                .last()
+                .map(|(_, t)| t.as_str())
+                .unwrap_or("")
+                .to_string();
+            let as_idea = ideas::starts_like_idea(&h).then(|| h.clone());
+            set_heading(&mut headings, level, h);
+            if let Some(idea) = as_idea {
+                let mut text = String::new();
+                if !parent.is_empty() {
+                    text.push_str(&format!("(under \"{parent}\") "));
+                }
+                let start = text.len();
+                text.push_str(&idea);
+                let skip = if is_setext { i + 2 } else { i + 1 };
+                let continues = if open_comment.is_some() { 0 } else { 2 };
+                for next in lines.iter().skip(skip).take(continues) {
+                    let (next_depth, next) = blockquote(next.trim());
+                    if next_depth != depth
+                        || next.is_empty()
+                        || (depth > 0 && next.starts_with("[!"))
+                        || (comments && comment_opener(next).is_some())
+                        || heading_text(next).is_some()
+                        || thematic_break(next)
+                        || next.starts_with('|')
+                        || non_continuation_line(next)
+                        || after_list_marker(next).is_some()
+                        || logseq_property(next)
+                        || logseq_planning(next)
+                        || org_block_marker(next).is_some()
+                        || code_fence(next).is_some()
+                        || ideas::starts_like_idea(next)
+                    {
+                        break;
+                    }
+                    text.push(' ');
+                    text.push_str(next);
+                }
+                if block_ids {
+                    let kept = start + without_block_id(&text[start..]).len();
+                    text.truncate(kept);
+                }
+                out.push(Item {
+                    source: source.to_string(),
+                    location: format!("{location}:{}", i + 1),
+                    text: crate::util::cut(&text, 500),
+                    when,
+                    repo: repo.clone(),
+                    weight: 2.5,
+                    ended_with: None,
+                });
+            }
             continue;
         }
-        // In Logseq every line is a block, so a heading is a list item: `- ## Ideas`,
-        // with its children indented under it. A tag like `- #work` is not a heading.
-        if depth == 0
-            && let Some(h) = after_list_marker(line).and_then(heading_text)
-        {
-            heading = h.to_string();
-            continue;
-        }
-        let is_setext = depth == 0
-            && after_list_marker(line).is_none()
-            && lines.get(i + 1).is_some_and(|next| {
-                let next = next.trim();
-                !next.is_empty()
-                    && (next.chars().all(|c| c == '=') || next.chars().all(|c| c == '-'))
-            });
-        if is_setext {
-            heading = plain_heading(line);
-            skip_next = true;
-            continue;
-        }
-        let item = after_list_marker(line);
+        // `- - - -` or `* * * *` is a thematic break, not a list item: Markdown reads a line that
+        // could be either as a break.
+        let item = after_list_marker(line).filter(|_| !thematic_break(line));
         let unchecked = item.and_then(|rest| {
             // A short Logseq task is left to the line rules below, so it
             // still counts under a heading like `# TODO`, as before.
             rest.strip_prefix("[ ]")
+                .or_else(|| rest.strip_prefix("[/]"))
                 .map(|task| without_task_signs(task.trim()))
                 .or_else(|| {
                     logseq_open_task(rest)
@@ -994,7 +1196,11 @@ fn ideas_in_lines(
         // A list item struck through whole, `- ~~idea~~` or `- [ ] ~~task~~`, was crossed out:
         // dropped, like a checked box.
         let struck = item.is_some_and(|rest| {
-            let text = rest.strip_prefix("[ ]").unwrap_or(rest).trim();
+            let text = rest
+                .strip_prefix("[ ]")
+                .or_else(|| rest.strip_prefix("[/]"))
+                .unwrap_or(rest)
+                .trim();
             let text = logseq_open_task(text).unwrap_or(text);
             text.len() > 4
                 && text.starts_with("~~")
@@ -1010,7 +1216,8 @@ fn ideas_in_lines(
             Some(_) => 0.0,
             None if ideas::starts_like_idea(line) => 2.5,
             None if list_item
-                && (ideas::idea_heading(&heading) || todo_callout == Some(depth))
+                && (headings.iter().any(|(_, h)| ideas::idea_heading(h))
+                    || todo_callout == Some(depth))
                 && line.len() >= 12 =>
             {
                 2.5
@@ -1021,7 +1228,9 @@ fn ideas_in_lines(
             continue;
         }
         let mut text = String::new();
-        if !heading.is_empty() {
+        if let Some((_, heading)) = headings.last()
+            && !heading.is_empty()
+        {
             text.push_str(&format!("(under \"{heading}\") "));
         }
         let start = text.len();
@@ -1044,6 +1253,8 @@ fn ideas_in_lines(
                 || (comments && comment_opener(next).is_some())
                 || heading_text(next).is_some()
                 || thematic_break(next)
+                || next.starts_with('|')
+                || non_continuation_line(next)
                 || after_list_marker(next).is_some()
                 || logseq_property(next)
                 || logseq_planning(next)
@@ -1063,6 +1274,10 @@ fn ideas_in_lines(
         if block_ids {
             let kept = start + without_block_id(&text[start..]).len();
             text.truncate(kept);
+        }
+        if let Cow::Owned(cleaned) = without_footnotes(&text[start..]) {
+            text.truncate(start);
+            text.push_str(cleaned.trim_end());
         }
         out.push(Item {
             source: source.to_string(),
@@ -1118,6 +1333,22 @@ mod tests {
         let items = lines_with_ideas(body, "markdown", "callout.md", Local::now(), None);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].text, "Add a weekly digest of finished tasks");
+
+        // Bare labels are not ideas (#493).
+        let bare = "# Kite project\nNext steps:\n- order the carbon rods for the frame\n\n**TODO:**\n1. write the setup guide\n";
+        assert!(lines_with_ideas(bare, "markdown", "kite.md", Local::now(), None).is_empty());
+
+        // Headings starting like an idea are read with their parent heading (#498).
+        let headed = "# Week 50\n## Idea: a tiny menu bar app that shows the tokens left\nIt could live next to the clock.\n\n### TODO: move the blog to Zola before the new year\n";
+        let headed_items = lines_with_ideas(headed, "markdown", "week.md", Local::now(), None);
+        let headed_texts: Vec<_> = headed_items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            headed_texts,
+            [
+                "(under \"Week 50\") Idea: a tiny menu bar app that shows the tokens left It could live next to the clock.",
+                "(under \"Idea: a tiny menu bar app that shows the tokens left\") TODO: move the blog to Zola before the new year",
+            ]
+        );
         assert_eq!(items[0].location, "callout.md:2");
         assert_eq!(items[1].text, "Idea: a tiny menu bar token meter");
 
@@ -1228,6 +1459,54 @@ mod tests {
                 "Build a tiny menu bar token meter",
                 "Record the demo video at night",
                 "Add a weekly digest of finished tasks",
+            ]
+        );
+
+        // Obsidian in-progress `- [/]` is an open task (#490).
+        let body = "# Week 50\n- [/] Write the importer for the old Evernote export\n- [ ] Add a weekly digest of finished tasks\n";
+        let items = lines_with_ideas(body, "markdown", "week.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Week 50\") Write the importer for the old Evernote export",
+                "(under \"Week 50\") Add a weekly digest of finished tasks",
+            ]
+        );
+
+        // Link reference definitions, standalone images/embeds, standalone HTML tags, and
+        // footnote definitions end a task; footnote references are stripped (#478, #479, #481, #482).
+        let body = "- [ ] Write the release notes for the beta, see [the plan][plan]\n[plan]: https://example.com/beta-plan\n- [ ] Redraw the onboarding flow for the mobile app\n![[onboarding-sketch.png]]\n- [ ] Fix the cropped logo on the pricing page\n![logo](assets/logo-cropped.png)\n- [ ] Read the paper on CRDT text editing[^crdt]\n[^crdt]: Kleppmann et al, 2019.\n- [ ] Compare the two sync engines[^1] for the notes app\n";
+        let items = lines_with_ideas(body, "markdown", "extra.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Write the release notes for the beta, see [the plan][plan]",
+                "Redraw the onboarding flow for the mobile app",
+                "Fix the cropped logo on the pricing page",
+                "Read the paper on CRDT text editing",
+                "Compare the two sync engines for the notes app",
+            ]
+        );
+
+        let body = "## Ideas\n<details>\n<summary>Blog</summary>\n\n- port the old blog posts to the new theme\n</details>\n";
+        let items = lines_with_ideas(body, "markdown", "later.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["(under \"Ideas\") port the old blog posts to the new theme"]
+        );
+
+        // A table row ends a task, but an inline pipe is part of the text (#480).
+        let body = "- [ ] Compare the three hosting options for the blog\n| Host | Price |\n| Fly | 5 |\n- [ ] Document how to pipe commands\n  use a | b in the shell\n  | Command | Result |\n";
+        let items = lines_with_ideas(body, "markdown", "hosting.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Compare the three hosting options for the blog",
+                "Document how to pipe commands use a | b in the shell",
             ]
         );
 
@@ -1541,6 +1820,17 @@ mod tests {
                 "(under \"Ideas\") a weather map for my running routes",
             ]
         );
+
+        let grouped = "## Ideas\n### Kite\n- a kite designer app for the beach\n### Garden\n- a planner for the spring beds\n## Shopping\n- a pair of new running shoes\n";
+        let items = lines_with_ideas(grouped, "markdown", "ideas.md", Local::now(), None);
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Kite\") a kite designer app for the beach",
+                "(under \"Garden\") a planner for the spring beds",
+            ]
+        );
     }
 
     #[test]
@@ -1677,6 +1967,18 @@ mod tests {
             without_task_signs("Pay the rent 🔁 every month on the last Friday"),
             "Pay the rent"
         );
+        assert_eq!(
+            without_task_signs("Call the bank about the new card (@2026-12-18 10:00)"),
+            "Call the bank about the new card"
+        );
+        assert_eq!(
+            without_task_signs("Send the invoice to Acme (@2026-12-20)"),
+            "Send the invoice to Acme"
+        );
+        assert_eq!(
+            without_task_signs("Review PR with (@alice)"),
+            "Review PR with (@alice)"
+        );
         // A weekday or month name as the unit is a rule too.
         assert_eq!(
             without_task_signs("Write the weekly changelog 🔁 every Monday 📅 2026-12-18"),
@@ -1727,6 +2029,15 @@ mod tests {
             without_task_signs("Email the beta testers ⛔ beta-1,blog_2 🏁 delete"),
             "Email the beta testers"
         );
+        // Spaces around the commas of a dependency list are part of the field.
+        assert_eq!(
+            without_task_signs("Email the beta testers ⛔ beta-1, blog_2"),
+            "Email the beta testers"
+        );
+        assert_eq!(
+            without_task_signs("Email the beta testers ⛔ beta-1 , blog_2 🏁 delete"),
+            "Email the beta testers"
+        );
         assert_eq!(without_task_signs("Tidy the desk 🏁 keep"), "Tidy the desk");
         // An id or done sign with no value after it stays.
         assert_eq!(without_task_signs("Write 🆔"), "Write 🆔");
@@ -1744,6 +2055,31 @@ mod tests {
             without_task_signs("Read [draft] notes on [[Page]] (see the Foo::bar docs)"),
             "Read [draft] notes on [[Page]] (see the Foo::bar docs)"
         );
+        // A value with nested brackets, like a link, ends at the matching close.
+        assert_eq!(
+            without_task_signs("Write the post [project:: [[Blog]]] today"),
+            "Write the post today"
+        );
+        // A field-shaped example inside a code span is content and stays.
+        assert_eq!(
+            without_task_signs("Document `[due:: tomorrow]` syntax [due:: 2026-12-18]"),
+            "Document `[due:: tomorrow]` syntax"
+        );
+        // Both formats on one line are dropped together.
+        assert_eq!(
+            without_task_signs("Ship it ⛔ beta-1, blog_2 [due:: 2026-12-18] 🏁 delete"),
+            "Ship it"
+        );
+        // A sign inside a code span is content too; the real one after it drops.
+        assert_eq!(
+            without_task_signs("Document `⛔ beta1` syntax ⛔ beta1"),
+            "Document `⛔ beta1` syntax"
+        );
+        // A sign inside a Dataview value goes with the field.
+        assert_eq!(
+            without_task_signs("Write [note:: ⛔ beta1] today"),
+            "Write today"
+        );
         // The continuation line of a task is cleaned too.
         let body =
             "- [ ] Write the release notes for the beta\n  see the changelog 📅 2026-12-18 🔼\n";
@@ -1751,6 +2087,23 @@ mod tests {
         assert_eq!(
             items[0].text,
             "Write the release notes for the beta see the changelog"
+        );
+    }
+
+    #[test]
+    fn spaced_thematic_breaks_are_not_list_items() {
+        // A spaced break like `- - - -` or `* * * *` could also start a list item, but Markdown
+        // reads it as a break, so it is no idea under `## Ideas` or in a `[!todo]` callout.
+        let body = "## Ideas\n- Build a sync page for notes\n\n- - - - - - - - - - - -\n* * * * * * * * * * * *\n- * * * stars before words stay an idea\n> [!todo]\n> * * * * * * * * * * * *\n> - Export the weekly report as PDF\n";
+        let items = lines_with_ideas(body, "markdown", "ideas.md", Local::now(), None);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Ideas\") Build a sync page for notes",
+                "(under \"Ideas\") * * * stars before words stay an idea",
+                "(under \"Ideas\") Export the weekly report as PDF",
+            ]
         );
     }
 

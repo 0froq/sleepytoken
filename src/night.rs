@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -17,7 +18,7 @@ use crate::runner::{self, Outcome, TickAction};
 use crate::schedule::{self, Schedule};
 use crate::sources;
 use crate::tasks::{self, Phase, Status, Task};
-use crate::ui;
+use crate::ui::{self, safe_println};
 use crate::usage::{self, Usage};
 use crate::util;
 
@@ -99,21 +100,47 @@ fn sleep_until(when: DateTime<Local>) {
     }
 }
 
+fn supports_reserve(agent: &Agent) -> bool {
+    matches!(agent.usage, UsageKind::Codex | UsageKind::Agy)
+        || (agent.usage == UsageKind::Gemini && agent.daily_requests.is_some())
+}
+
 fn reserve_hit(agent: &Agent, usage: &Usage) -> Option<(f64, f64)> {
     let reserve = agent.reserve_percent.filter(|r| *r > 0.0)?;
-    let left = usage.left_percent?;
+    let left = usage.left_percent.or(usage.weekly_left_percent)?;
     (left <= reserve).then_some((left, reserve))
 }
 
 pub use crate::tasks::{queue_path, take_queue};
 
-/// What runs before any idea: the prompt, then each pinned task. A pin equal to the prompt is the
-/// same task, so it is listed once (the real run skips it the same way).
-fn runs_first(prompt: Option<&str>, pins: &[String]) -> Vec<String> {
+/// What runs before any idea, and the pins that wait for the next night: the prompt, then each
+/// pinned task, up to `max_tasks` in all. A pin equal to the prompt is the same task, so it is
+/// listed once (the real run skips it the same way).
+fn runs_first(
+    prompt: Option<&str>,
+    pins: &[String],
+    max_tasks: usize,
+) -> (Vec<String>, Vec<String>) {
     let prompt = prompt.map(str::trim);
-    let mut out: Vec<String> = prompt.map(str::to_string).into_iter().collect();
-    out.extend(pins.iter().filter(|p| Some(p.as_str()) != prompt).cloned());
-    out
+    let mut first: Vec<String> = prompt.map(str::to_string).into_iter().collect();
+    let mut wait = Vec::new();
+    for pin in pins.iter().filter(|p| Some(p.as_str()) != prompt) {
+        if first.len() < max_tasks {
+            first.push(pin.clone());
+        } else {
+            wait.push(pin.clone());
+        }
+    }
+    (first, wait)
+}
+
+/// The line that says how many pins wait for the next night.
+fn wait_line(wait: usize, max_tasks: usize) -> String {
+    format!(
+        "{} for the next night (max {})",
+        report::count(wait, "pinned task waits", "pinned tasks wait"),
+        report::count(max_tasks, "task", "tasks")
+    )
 }
 
 /// Why a picker run gave no list, in words for the night's log: not `Failed("...")`.
@@ -226,7 +253,14 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
             "no coding agent found on PATH (looked for {})",
             every
                 .iter()
-                .map(|a| a.name.as_str())
+                .map(|a| {
+                    // Name the command where it differs from the agent, so
+                    // `cursor` reads `cursor (cursor-agent)` (#507).
+                    match a.command.first().map(String::as_str) {
+                        Some(program) if program != a.name => format!("{} ({program})", a.name),
+                        _ => a.name.clone(),
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         );
@@ -266,7 +300,10 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         let log = Log::open(&dir.join("events.jsonl"));
         (Some(dir), log)
     };
-    let summary_sched = sched.summary_line(start, opts.max_tasks, opts.reserve_override);
+    let shown_reserve = opts
+        .reserve_override
+        .filter(|_| runnable.iter().any(supports_reserve));
+    let summary_sched = sched.summary_line(start, opts.max_tasks, shown_reserve);
     let message = match &night {
         Some(dir) => format!(
             "{summary_sched} · results in {} · Ctrl-C stops and still writes the report",
@@ -280,8 +317,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         .into_iter()
         .map(|mut agent| {
             if let Some(r) = opts.reserve_override
-                && (matches!(agent.usage, UsageKind::Codex | UsageKind::Agy)
-                    || (agent.usage == UsageKind::Gemini && agent.daily_requests.is_some()))
+                && supports_reserve(&agent)
             {
                 agent.reserve_percent = (r > 0.0).then_some(r);
             }
@@ -349,26 +385,36 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
 
     let Some(night) = night else {
         let pins = tasks::queue_items(&std::fs::read_to_string(queue_path()).unwrap_or_default());
-        let first = runs_first(opts.prompt.as_deref(), &pins);
+        let (first, wait) = runs_first(opts.prompt.as_deref(), &pins, opts.max_tasks);
         if !first.is_empty() {
-            println!();
-            println!("{}", ui::bold("Runs first (your prompt and pins):"));
+            safe_println!();
+            safe_println!("{}", ui::bold("Runs first (your prompt and pins):"));
             for text in &first {
-                println!("  {} {}", ui::moon("▸"), util::cut(text, 90));
+                safe_println!("  {} {}", ui::moon("▸"), util::cut(text, 90));
+            }
+            if !wait.is_empty() {
+                safe_println!("  {}", ui::dim(&wait_line(wait.len(), opts.max_tasks)));
             }
         }
-        println!();
-        println!(
-            "{}",
-            ui::bold("Top ideas tonight (dry run, no agent was started):")
-        );
-        for c in candidates.iter().take(10) {
-            println!(
-                "  {} {} {}",
-                ui::moon(&format!("{:>2}.", c.id)),
-                util::cut(&c.text, 90),
-                ui::dim(&format!("· {} ×{}", c.sources.join(", "), c.mentions))
+        safe_println!();
+        if candidates.is_empty() {
+            safe_println!(
+                "{}",
+                ui::dim("No ideas found (dry run, no agent was started).")
             );
+        } else {
+            safe_println!(
+                "{}",
+                ui::bold("Top ideas tonight (dry run, no agent was started):")
+            );
+            for c in candidates.iter().take(10) {
+                safe_println!(
+                    "  {} {} {}",
+                    ui::moon(&format!("{:>2}.", c.id)),
+                    util::cut(&c.text, 90),
+                    ui::dim(&format!("· {} ×{}", c.sources.join(", "), c.mentions))
+                );
+            }
         }
         return Ok(());
     };
@@ -378,7 +424,6 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     let _ = ctrlc::set_handler(runner::request_stop);
 
     let mut task_list: Vec<Task> = Vec::new();
-    let mut pins: Vec<String> = Vec::new();
     if let Some(prompt) = &opts.prompt {
         let t = tasks::pinned(
             prompt,
@@ -388,20 +433,39 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         );
         task_list.push(t);
     }
-    for pin in take_queue() {
-        // Remember every pin taken off the queue, including one that matches
-        // the prompt, so a stop before any work starts can put it back.
-        pins.push(pin.clone());
+    // Take the pins that fit under max_tasks off the queue; the rest stay in
+    // it for the next night. Remember every pin taken, including one that
+    // matches the prompt, so a stop before any work starts can put it back.
+    let (queued, wait) =
+        take_queue(|pins| runs_first(opts.prompt.as_deref(), pins, opts.max_tasks).1);
+    // The waiting pins are the last non-prompt ones (runs_first fills the
+    // slots in order), so drop them by position: a pin queued twice keeps
+    // the copy that fits.
+    let prompt = opts.prompt.as_deref().map(str::trim);
+    let mut to_drop = wait.len();
+    let mut pins: Vec<String> = Vec::new();
+    for pin in queued.iter().rev() {
+        if to_drop > 0 && Some(pin.as_str()) != prompt {
+            to_drop -= 1;
+        } else {
+            pins.push(pin.clone());
+        }
+    }
+    pins.reverse();
+    for pin in &pins {
         if opts.prompt.as_deref().map(str::trim) == Some(pin.as_str()) {
             continue;
         }
         let t = tasks::pinned(
-            &pin,
+            pin,
             "You pinned this with `sleepytoken pin`.",
             &night,
             &task_list,
         );
         task_list.push(t);
+    }
+    if !wait.is_empty() {
+        log.emit("note", "", "", &wait_line(wait.len(), opts.max_tasks));
     }
 
     let want = opts
@@ -496,8 +560,9 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
 
     if runner::stopped() {
         // Stopped while choosing the work: nothing was prepared or started,
-        // so put the pins back for the next night instead of losing them.
-        let restored = tasks::restore_queue(&pins);
+        // so put the pins back for the next night instead of losing them, in
+        // their old order around the ones still waiting.
+        let restored = tasks::restore_queue(&queued);
         let reported = report::write(&night, &[], &states, start, Local::now());
         let mut message = "you stopped the night before any work started".to_string();
         if let Err(err) = restored {
@@ -1104,15 +1169,32 @@ mod tests {
             "write a haiku".to_string(),
         ];
         assert_eq!(
-            runs_first(Some(" add a dark mode toggle "), &pins),
+            runs_first(Some(" add a dark mode toggle "), &pins, 6).0,
             ["add a dark mode toggle", "write a haiku"]
         );
-        assert_eq!(runs_first(None, &pins), pins);
+        assert_eq!(runs_first(None, &pins, 6).0, pins);
         assert_eq!(
-            runs_first(Some("fix it"), &pins[1..]),
+            runs_first(Some("fix it"), &pins[1..], 6).0,
             ["fix it", "write a haiku"]
         );
-        assert!(runs_first(None, &[]).is_empty());
+        assert!(runs_first(None, &[], 6).0.is_empty());
+    }
+
+    #[test]
+    fn pins_past_max_tasks_wait_for_the_next_night() {
+        let pins: Vec<String> = ["a haiku", "a limerick", "a sonnet"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            runs_first(None, &pins, 1),
+            (vec!["a haiku".to_string()], pins[1..].to_vec())
+        );
+        // The prompt takes the only slot; a pin equal to it is neither run
+        // twice nor kept waiting.
+        assert_eq!(
+            runs_first(Some("a sonnet"), &pins, 1),
+            (vec!["a sonnet".to_string()], pins[..2].to_vec())
+        );
     }
 
     #[test]
@@ -1198,9 +1280,20 @@ mod tests {
             left_percent: Some(20.0),
             ..Default::default()
         };
+        let weekly_low = Usage {
+            weekly_left_percent: Some(10.0),
+            ..Default::default()
+        };
+        let both = Usage {
+            left_percent: Some(45.0),
+            weekly_left_percent: Some(10.0),
+            ..Default::default()
+        };
         let unknown = Usage::default();
         assert_eq!(reserve_hit(&agent, &high), None);
         assert_eq!(reserve_hit(&agent, &low), Some((20.0, 20.0)));
+        assert_eq!(reserve_hit(&agent, &weekly_low), Some((10.0, 20.0)));
+        assert_eq!(reserve_hit(&agent, &both), None);
         assert_eq!(reserve_hit(&agent, &unknown), None);
         agent.reserve_percent = None;
         assert_eq!(reserve_hit(&agent, &low), None);

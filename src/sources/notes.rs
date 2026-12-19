@@ -232,7 +232,7 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
         let mut visited: std::collections::HashMap<PathBuf, usize> =
             std::collections::HashMap::new();
         for entry in WalkDir::new(&dir)
-            .max_depth(6)
+            .max_depth(super::org::MAX_DEPTH)
             .follow_links(true)
             // Sorted, so which route reaches a folder first (and which spelling of a
             // linked note is kept) does not depend on filesystem entry order.
@@ -380,10 +380,12 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
     }
     let files = deduped;
     let mut items = Vec::new();
+    let mut read = 0usize;
     for (path, repo) in &files {
         let Some(body) = util::read_text(path, 2 * 1024 * 1024) else {
             continue;
         };
+        read += 1;
         let when = util::mtime(path).unwrap_or_else(Local::now);
         items.extend(lines_with_ideas(
             &body,
@@ -393,7 +395,7 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             repo.clone(),
         ));
     }
-    (items, files.len())
+    (items, read)
 }
 
 pub fn bear() -> Option<(Vec<Item>, usize)> {
@@ -735,10 +737,10 @@ mod tests {
             "- [ ] Build a tiny menu bar token meter\n",
         )
         .unwrap();
-        // The deep route puts the shared folder at depth 6, where the walk stops, so its
+        // The deep route puts the shared folder at the depth limit, where the walk stops, so its
         // subfolder is never entered from there. Named to sort before the shallow link
         // below, so it is the route taken first.
-        let deep = notes.join("a/b/c/d/e");
+        let deep = notes.join("a/b/c/d/e/f/g");
         std::fs::create_dir_all(&deep).unwrap();
         if !link_dir(&shared, &deep.join("deep-link")) {
             return;
@@ -1171,6 +1173,52 @@ mod tests {
     }
 
     #[test]
+    fn markdown_notes_seven_folders_deep_are_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        let deep = notes.join("Areas/Work/Clients/Acme/2026/Q4");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(
+            deep.join("kickoff.md"),
+            "- [ ] Send Acme the new invoice template\n",
+        )
+        .unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            notes.display().to_string()
+        ))
+        .unwrap();
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+        assert_eq!(items[0].text, "Send Acme the new invoice template");
+    }
+
+    #[test]
+    fn markdown_notes_over_2mb_are_not_counted_as_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notes = tmp.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(
+            notes.join("small.md"),
+            "- [ ] Add a weekly digest of finished tasks\n",
+        )
+        .unwrap();
+        let huge = format!(
+            "- [ ] Sort the web clippings into folders\n{}",
+            "A long web clipping pasted into the note.\n".repeat(60_000)
+        );
+        assert!(huge.len() > 2 * 1024 * 1024);
+        std::fs::write(notes.join("huge.md"), huge).unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "[sources]\nmarkdown = [{:?}]\n",
+            notes.display().to_string()
+        ))
+        .unwrap();
+        let (items, files) = markdown(&cfg, &[]);
+        assert_eq!((items.len(), files), (1, 1));
+    }
+
+    #[test]
     fn a_single_markdown_file_listed_in_sources_is_read() {
         let tmp = tempfile::tempdir().unwrap();
         let plans = tmp.path().join("plans");
@@ -1298,6 +1346,28 @@ mod tests {
         assert_eq!(notes, 1);
         let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
         assert_eq!(texts, ["Match lines starting with ^ERROR"]);
+    }
+
+    #[test]
+    fn bear_notes_keep_double_percent_as_text() {
+        let now = Local.with_ymd_and_hms(2026, 12, 12, 12, 0, 0).unwrap();
+        let json = serde_json::json!([{
+            "t": "Windows scripts",
+            "b": "# Windows scripts\n- [ ] Rename the photos with for %%f in (*.jpg) in the batch file\n- [ ] Port the backup script from batch to PowerShell\n- [ ] Add a log file to the nightly backup job",
+            "m": (now.timestamp() - 978_307_200) as f64
+        }])
+        .to_string();
+        let (items, notes) = parse_bear_rows(&json, now).unwrap();
+        assert_eq!(notes, 1);
+        let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "(under \"Windows scripts\") Rename the photos with for %%f in (*.jpg) in the batch file",
+                "(under \"Windows scripts\") Port the backup script from batch to PowerShell",
+                "(under \"Windows scripts\") Add a log file to the nightly backup job",
+            ]
+        );
     }
 
     #[test]

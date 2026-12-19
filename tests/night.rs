@@ -161,6 +161,114 @@ fn a_run_prompt_also_pinned_runs_once() {
 
 #[cfg(unix)]
 #[test]
+fn a_night_keeps_pins_past_max_tasks() {
+    let (_tmp, root, config) = setup();
+    std::fs::write(root.join("notes/ideas.md"), "").unwrap();
+    let out_dir = root.join("nights");
+    let pins = [
+        "write a haiku about tokens",
+        "write a limerick about naps",
+        "write a sonnet about cron",
+    ];
+    for pin_text in pins {
+        let pin = sleepytoken(&root, &config)
+            .args(["pin", pin_text])
+            .output()
+            .unwrap();
+        assert!(pin.status.success());
+    }
+
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "--for",
+            "3m",
+            "--agents",
+            "steady",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tasks: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(night.join("tasks.json")).unwrap()).unwrap();
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "{stdout}");
+    assert_eq!(tasks[0]["status"], "done", "{stdout}");
+    let task = tasks[0].to_string();
+    assert!(
+        task.contains("haiku about tokens"),
+        "expected the haiku pin in task: {task}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("state/queue.md")).unwrap(),
+        "- write a limerick about naps\n- write a sonnet about cron\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pin_queued_twice_runs_once_under_max_tasks_and_one_copy_waits() {
+    let (_tmp, root, config) = setup();
+    std::fs::write(root.join("notes/ideas.md"), "").unwrap();
+    std::fs::create_dir_all(root.join("state")).unwrap();
+    std::fs::write(
+        root.join("state/queue.md"),
+        "- write a haiku about tokens\n- write a haiku about tokens\n",
+    )
+    .unwrap();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "--for",
+            "3m",
+            "--agents",
+            "steady",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tasks: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(night.join("tasks.json")).unwrap()).unwrap();
+    assert_eq!(tasks.as_array().unwrap().len(), 1, "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("state/queue.md")).unwrap(),
+        "- write a haiku about tokens\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_night_hands_work_over_when_an_agent_hits_its_limit() {
     let (_tmp, root, config) = setup();
     let out_dir = root.join("nights");
@@ -329,6 +437,39 @@ fn dry_run_starts_no_agent() {
     assert!(stdout.contains("dry run"), "{stdout}");
     assert!(!root.join("notes/GRILL.md").exists());
     assert!(!out_dir.exists());
+}
+
+#[test]
+fn dry_run_with_no_ideas_prints_empty_notice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let notes = root.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::create_dir_all(root.join("repos")).unwrap();
+    let config = root.join("config.toml");
+    let script = root.join("fake.sh");
+    std::fs::write(&script, "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "[sources]\nonly = [\"markdown\"]\nmarkdown = [{notes}]\nrepos = [{repos}]\n[agents.sleepy]\ncommand = {cmd}\n",
+            notes = toml_str(&notes),
+            repos = toml_str(&root.join("repos")),
+            cmd = agent_cmd(&script),
+        ),
+    )
+    .unwrap();
+    let out = sleepytoken(root, &config)
+        .args(["run", "--dry-run", "--for", "1h", "--agents", "sleepy"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("No ideas found (dry run, no agent was started)."),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Top ideas tonight"), "{stdout}");
 }
 
 #[test]
@@ -523,6 +664,38 @@ reserve_percent = 20
         .path();
     let events = std::fs::read_to_string(night.join("events.jsonl")).unwrap();
     assert!(events.contains("reserve 20%"), "{events}");
+}
+
+#[test]
+fn start_line_omits_reserve_when_no_agent_supports_it() {
+    let (_tmp, root, config) = setup();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "--dry-run",
+            "--for",
+            "3m",
+            "--reserve",
+            "20",
+            "--agents",
+            "sleepy",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let start_line = stdout
+        .lines()
+        .find(|l| l.contains("dry run"))
+        .expect(&stdout);
+    assert!(!start_line.contains("reserve 20%"), "{start_line}");
 }
 
 #[cfg(unix)]

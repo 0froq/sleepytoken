@@ -23,8 +23,8 @@ const MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Most org items handed to ranking.
 const MAX_ITEMS: usize = 2000;
 
-/// Deepest folder level searched under an org folder.
-const MAX_DEPTH: usize = 8;
+/// Deepest folder level searched under a notes or org folder.
+pub const MAX_DEPTH: usize = 8;
 
 #[derive(Debug)]
 struct Keywords {
@@ -149,8 +149,25 @@ fn keywords(lines: &[&str]) -> Keywords {
         done.extend(after.into_iter().map(String::from));
     }
     if open.is_empty() && done.is_empty() {
-        open.push("TODO".into());
-        done.push("DONE".into());
+        open.extend(
+            [
+                "TODO",
+                "LATER",
+                "NOW",
+                "DOING",
+                "WAITING",
+                "WAIT",
+                "STARTED",
+                "IN-PROGRESS",
+            ]
+            .into_iter()
+            .map(String::from),
+        );
+        done.extend(
+            ["DONE", "CANCELED", "CANCELLED"]
+                .into_iter()
+                .map(String::from),
+        );
     } else if done.is_empty()
         && let Some(last) = open.pop()
     {
@@ -458,27 +475,40 @@ fn is_table_rule(line: &str) -> bool {
     line.starts_with("|-") && line.chars().all(|c| matches!(c, '|' | '-' | '+'))
 }
 
+const MAX_CONTINUATION_LINES: usize = 2;
+
+fn plain_idea(raw: &str) -> Option<&str> {
+    list_item(raw)
+        .map(str::trim_end)
+        .filter(|text| text.chars().count() >= 12)
+}
+
 /// Body text worth showing: no drawers, keyword lines, planning lines, table rules,
 /// timestamps, or checkbox and idea items (with their continuation lines), which are
 /// ideas of their own.
-fn prose<'a>(body: &[&'a str]) -> Vec<&'a str> {
+fn prose<'a>(body: &[&'a str], under_ideas: bool) -> Vec<&'a str> {
     let hidden = drawer_mask(body);
     let mut out = Vec::new();
-    let mut item_indent: Option<usize> = None;
-    for (raw, hide) in body.iter().zip(hidden) {
+    let mut item = None;
+    for (i, (raw, hide)) in body.iter().zip(hidden).enumerate() {
         let line = raw.trim();
         if hide || line.is_empty() {
-            item_indent = None;
+            item = None;
             continue;
         }
-        if let Some(n) = item_indent {
-            if indent(raw) > n && list_item(raw).is_none() {
+        if let Some((level, end)) = item {
+            if i <= end && indent(raw) > level && list_item(raw).is_none() {
                 continue;
             }
-            item_indent = None;
+            item = None;
         }
         if checkbox(raw).is_some() || ideas::starts_like_idea(line) {
-            item_indent = Some(indent(raw));
+            item = Some((indent(raw), body.len()));
+            continue;
+        }
+        if under_ideas && plain_idea(raw).is_some() {
+            // Keep any prose beyond the lines included in the extracted idea.
+            item = Some((indent(raw), i + MAX_CONTINUATION_LINES));
             continue;
         }
         // Org comments (`#`, `# …`, `#+…`) and fixed-width lines (`:`, `: …`) are
@@ -577,7 +607,7 @@ pub fn parse(
                 .starts_with("#+title:")
                 .then(|| l["#+title:".len()..].trim().to_string())
         });
-        let text = prose(pre);
+        let text = prose(pre, false);
         let chars: usize = text.iter().map(|l| l.chars().count()).sum();
         let when = latest_date(pre).unwrap_or(file_when);
         if chars >= 60 && note_ok(when) {
@@ -586,7 +616,9 @@ pub fn parse(
             let weight = 0.75 + 0.5 * ideas::marker_weight(&snip);
             push(&mut out, 0, snip, when, weight);
         }
-        checkbox_lines(pre, 0, &[], when, |n, t, w, wt| push(&mut out, n, t, w, wt));
+        checkbox_lines(pre, 0, &[], false, when, |n, t, w, wt| {
+            push(&mut out, n, t, w, wt)
+        });
     }
 
     // Ancestors: (level, title, done, archived or commented out).
@@ -610,7 +642,8 @@ pub fn parse(
 
         let body = &lines[start + 1..end];
         let when = latest_date(&lines[start..end]).unwrap_or(file_when);
-        let text = prose(body);
+        let under_ideas = ideas::idea_heading(&h.title);
+        let text = prose(body, under_ideas);
         let tags = if h.tags.is_empty() {
             String::new()
         } else {
@@ -642,25 +675,27 @@ pub fn parse(
         }
         let mut full = path.clone();
         full.push(h.title.clone());
-        checkbox_lines(body, start + 1, &full, when, |n, t, w, wt| {
+        checkbox_lines(body, start + 1, &full, under_ideas, when, |n, t, w, wt| {
             push(&mut out, n, t, w, wt)
         });
     }
     out
 }
 
-/// Open checkbox items (with up to two continuation lines) and `Idea:` / `TODO:` lines
-/// in an entry's body, each dated by its own timestamp when it has one.
+/// Open checkboxes, explicit idea markers and plain lists under idea headings.
+/// Each item takes up to two continuation lines and its own timestamp if present.
 fn checkbox_lines(
     body: &[&str],
     offset: usize,
     path: &[String],
+    under_ideas: bool,
     when: DateTime<Local>,
     mut push: impl FnMut(usize, String, DateTime<Local>, f64),
 ) {
     let hidden = drawer_mask(body);
+    let mut next_item = 0;
     for (i, raw) in body.iter().enumerate() {
-        if hidden[i] {
+        if i < next_item || hidden[i] {
             continue;
         }
         let line = raw.trim();
@@ -670,8 +705,21 @@ fn checkbox_lines(
             Some((rest, true)) if rest.chars().count() >= 8 => (rest, 3.0),
             Some(_) => continue,
             // A bare label such as `Next steps:` is not an idea by itself.
-            None if ideas::starts_like_idea(line) && label_text(line).chars().count() >= 8 => {
-                (line, 2.5)
+            None if ideas::starts_like_idea(line) => {
+                let marker = list_item(raw).unwrap_or(line);
+                if label_text(marker).chars().count() < 8 {
+                    continue;
+                }
+                (marker, 2.5)
+            }
+            None if under_ideas => {
+                let Some(text) = plain_idea(raw) else {
+                    continue;
+                };
+                if struck_whole(text) || ideas::bare_label(text) {
+                    continue;
+                }
+                (text, 2.5)
             }
             None => continue,
         };
@@ -682,8 +730,11 @@ fn checkbox_lines(
                 !**h && !l.trim().is_empty() && indent(l) > indent(raw) && list_item(l).is_none()
             })
             .map(|(l, _)| l.trim())
-            .take(2)
+            .take(MAX_CONTINUATION_LINES)
             .collect();
+        if under_ideas {
+            next_item = i + 1 + more.len();
+        }
         let mut own = vec![*raw];
         own.extend(&more);
         let item_when = latest_date(&own).unwrap_or(when);
@@ -915,6 +966,110 @@ We keep hitting flaky canaries; maybe we should build a retry dashboard.
     }
 
     #[test]
+    fn plain_list_under_ideas_yields_one_idea_per_item() {
+        let body = "* Ideas
+- a kite designer app for the beach
+- a planner for the spring beds
+- a weather map for my running routes
+";
+        assert_eq!(
+            texts(body),
+            [
+                "(under \"Ideas\") a kite designer app for the beach",
+                "(under \"Ideas\") a planner for the spring beds",
+                "(under \"Ideas\") a weather map for my running routes",
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_ideas_use_the_current_heading_and_count_characters() {
+        let body = "* Backlog
+- café finder
+1. garden timer
+  for seedlings
+- [X] a completed project
+- +a discarded project+
+** Notes
+- a list item that stays in the body of a long enough note
+";
+        let items = parse(body, "org", "notes.org", Local::now(), 21);
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items[0].text,
+            "(under \"Backlog\") garden timer for seedlings"
+        );
+        assert_eq!(items[0].weight, 2.5);
+        assert_eq!(
+            items[1].text,
+            "(under \"Backlog\") Notes - a list item that stays in the body of a long enough note"
+        );
+    }
+
+    #[test]
+    fn plain_ideas_leave_later_prose_in_the_note() {
+        let body = "* Ideas
+- Make a garden planner
+  for seedlings
+  and cuttings
+  These notes describe how the garden is laid out today.
+";
+        assert_eq!(
+            texts(body),
+            [
+                "Ideas These notes describe how the garden is laid out today.",
+                "(under \"Ideas\") Make a garden planner for seedlings and cuttings",
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_idea_continuations_are_only_read_once() {
+        let body = "* Ideas
+- Build a garden planner
+  Idea: share planting calendars
+- Track rainfall
+Idea: remind me to water the beds
+";
+        assert_eq!(
+            texts(body),
+            [
+                "(under \"Ideas\") Build a garden planner Idea: share planting calendars",
+                "(under \"Ideas\") Track rainfall",
+                "(under \"Ideas\") Idea: remind me to water the beds",
+            ]
+        );
+    }
+
+    #[test]
+    fn bare_labels_are_not_plain_ideas() {
+        assert!(texts("* Ideas\n+ Open questions:\n- Open questions:\n").is_empty());
+    }
+
+    #[test]
+    fn logseq_org_keywords_are_read_without_todo_header() {
+        let body = "\
+* LATER Write the post about moving the blog to Zola
+* NOW Fix the broken RSS feed on the blog
+* DOING Port the comments to the new theme
+* TODO Order the carbon rods for the kite frame
+* DONE Renew the domain
+* CANCELED Old experiment
+";
+        let items = parse(body, "org", "blog.org", Local::now(), 21);
+        let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "LATER: Write the post about moving the blog to Zola",
+                "NOW: Fix the broken RSS feed on the blog",
+                "DOING: Port the comments to the new theme",
+                "TODO: Order the carbon rods for the kite frame",
+            ]
+        );
+    }
+
+    #[test]
     fn review_edge_cases() {
         let body = "#+title: Old preamble
 [2020-01-01 Wed]
@@ -1054,6 +1209,15 @@ Pro covers teams up to five people, with a trial of seven days.
                 "(under \"Tasks\") Publish the manual",
                 "(under \"Tasks\") Counter set box item",
                 "(under \"Tasks\") Write the release notes covering the billing switch",
+            ]
+        );
+
+        let kite = "* Project kite\n- Next steps:\n- Idea: a kite designer app for the beach\n- [ ] Order the carbon rods for the new kite frame\n";
+        assert_eq!(
+            texts(kite),
+            [
+                "(under \"Project kite\") Idea: a kite designer app for the beach",
+                "(under \"Project kite\") Order the carbon rods for the new kite frame",
             ]
         );
     }

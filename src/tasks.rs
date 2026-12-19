@@ -155,6 +155,17 @@ pub fn from_pick(pick: &Pick, candidates: &[Candidate], night: &Path, taken: &[T
     }
 }
 
+/// A pin or prompt for a fix in one repository, as the queue keeps it: `[repo <folder>] <task>`.
+pub fn with_repo(folder: &str, text: &str) -> String {
+    format!("[repo {folder}] {}", text.trim())
+}
+
+// shortcut: the folder ends at the first `] `, so `with_repo`'s caller refuses a folder with a `]`.
+fn split_repo(text: &str) -> Option<(PathBuf, &str)> {
+    let (folder, task) = text.trim().strip_prefix("[repo ")?.split_once("] ")?;
+    Some((util::expand(folder.trim()), task.trim()))
+}
+
 pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
     if let Some(rest) = text.strip_prefix("continue ") {
         let dir = util::expand(rest.trim());
@@ -197,8 +208,15 @@ pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
             };
         }
     }
+    // A pin for a repository is a fix in it, made in a worktree like the fixes the picker chooses.
+    let (repo, text) = match split_repo(text) {
+        Some((repo, task)) if repo.join(".git").exists() => (Some(repo), task),
+        _ => (None, text),
+    };
     let lower = text.to_lowercase();
-    let kind = if lower.starts_with("research") || lower.contains("look into") {
+    let kind = if repo.is_some() {
+        "fix"
+    } else if lower.starts_with("research") || lower.contains("look into") {
         "research"
     } else {
         "build"
@@ -211,7 +229,7 @@ pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
         kind: kind.into(),
         why: why.into(),
         brief: text.into(),
-        repo: None,
+        repo,
         from: Vec::new(),
         branch: None,
         status: Status::Pending,
@@ -455,11 +473,19 @@ pub fn checkpoint(dir: &Path, message: &str) -> Checkpoint {
 
 pub fn note_stop(dir: &Path, agent: &str, why: &str, last_words: &str) {
     let mut text = std::fs::read_to_string(dir.join("NOTES.md")).unwrap_or_default();
-    if !text.is_empty() && !text.ends_with('\n') {
+    if !text.is_empty() {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
         text.push('\n');
     }
+    let carry_on = if dir.join("SPEC.md").exists() {
+        "SPEC.md"
+    } else {
+        "the grilling (TASK.md and GRILL.md)"
+    };
     text.push_str(&format!(
-        "\n## Saved by sleepytoken at {}\n\n{agent} stopped: {why}. Everything it wrote so far is saved in this folder{}. The next agent continues from here: check what exists, then carry on with SPEC.md.\n",
+        "## Saved by sleepytoken at {}\n\n{agent} stopped: {why}. Everything it wrote so far is saved in this folder{}. The next agent continues from here: check what exists, then carry on with {carry_on}.\n",
         chrono::Local::now().format("%H:%M"),
         if dir.join(".git").exists() { " and committed" } else { "" },
     ));
@@ -571,16 +597,21 @@ pub fn queue_items(text: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn take_queue() -> Vec<String> {
+/// Takes the pinned tasks off the queue, all but the ones `keep` picks from
+/// them, which stay queued in their order. Returns every pin read and the
+/// ones kept. The queue is written once, so a failed write leaves it whole.
+pub fn take_queue(keep: impl FnOnce(&[String]) -> Vec<String>) -> (Vec<String>, Vec<String>) {
     let path = queue_path();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let items = queue_items(&text);
-    if !items.is_empty()
-        && let Err(err) = std::fs::write(&path, "")
-    {
-        crate::ui::fail(&format!("failed to clear {}: {err}", path.display()));
+    let kept = keep(&items);
+    if !items.is_empty() {
+        let rest: String = kept.iter().map(|i| format!("- {i}\n")).collect();
+        if let Err(err) = std::fs::write(&path, rest) {
+            crate::ui::fail(&format!("failed to clear {}: {err}", path.display()));
+        }
     }
-    items
+    (items, kept)
 }
 
 /// Puts `items` back at the top of the queue, ahead of anything pinned since
@@ -654,6 +685,35 @@ fn task_md(task: &Task) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pin_for_a_repository_is_a_fix_in_it() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::create_dir(repo.path().join(".git")).unwrap();
+        let night = tempfile::tempdir().unwrap();
+        let folder = repo.path().display().to_string();
+        let t = super::pinned(
+            &super::with_repo(&folder, "fix the login loop"),
+            "pinned",
+            night.path(),
+            &[],
+        );
+        assert_eq!(t.kind, "fix");
+        assert_eq!(t.repo.as_deref(), Some(repo.path()));
+        assert_eq!(
+            (t.title.as_str(), t.brief.as_str()),
+            ("fix the login loop", "fix the login loop")
+        );
+        // A repository that is gone leaves a plain task, not a fix with nowhere to go.
+        let gone = super::pinned(
+            &super::with_repo("/no/such/repo", "fix it"),
+            "pinned",
+            night.path(),
+            &[],
+        );
+        assert_eq!(gone.kind, "build");
+        assert!(gone.repo.is_none());
+    }
+
     use super::*;
 
     #[test]
@@ -701,8 +761,15 @@ mod tests {
             "writing tests",
         );
         let notes = std::fs::read_to_string(task.dir.join("NOTES.md")).unwrap();
+        assert!(notes.starts_with("## Saved by sleepytoken"), "{notes}");
         assert!(notes.contains("claude stopped: it hit its usage limit"));
         assert!(notes.contains("committed"));
+        assert!(notes.contains("carry on with the grilling (TASK.md and GRILL.md)"));
+
+        std::fs::write(task.dir.join("SPEC.md"), "# Spec\n").unwrap();
+        note_stop(&task.dir, "codex", "it exited with an error", "");
+        let notes = std::fs::read_to_string(task.dir.join("NOTES.md")).unwrap();
+        assert!(notes.contains("carry on with SPEC.md"));
     }
 
     #[test]

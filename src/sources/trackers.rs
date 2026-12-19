@@ -370,13 +370,33 @@ pub fn jira() -> Option<Vec<Item>> {
     )
 }
 
+fn without_images(text: &str) -> String {
+    static IMG_TAG: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static MD_IMG: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let no_html = IMG_TAG
+        .get_or_init(|| regex::Regex::new(r"(?is)<img\b[^>]*>").ok())
+        .as_ref()
+        .map_or_else(
+            || std::borrow::Cow::Borrowed(text),
+            |re| re.replace_all(text, " "),
+        );
+    let no_md = MD_IMG
+        .get_or_init(|| regex::Regex::new(r"!\[[^\]]*\]\([^)]*\)").ok())
+        .as_ref()
+        .map_or_else(
+            || std::borrow::Cow::Borrowed(no_html.as_ref()),
+            |re| re.replace_all(&no_html, " "),
+        );
+    no_md.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// An issue's title and body as one line: `Add dark mode. The toggle goes in settings`. A title
 /// that already ends a sentence (`Why does login hang?`) gets no second mark, and an issue with no
 /// body is its title alone. HTML comments in the body, like an issue template's hints, are not
 /// part of the idea.
 fn title_and_body(title: &str, body: &str) -> String {
     let title = title.trim();
-    let body = without_html_comments(body);
+    let body = without_images(&without_html_comments(body));
     let body = body.trim();
     if body.is_empty() {
         title.to_string()
@@ -610,6 +630,14 @@ mod tests {
                 "<!--\nSteps to\nreproduce\n-->\nOnly on Safari"
             ),
             "Login hangs. Only on Safari"
+        );
+        // Pasted screenshots are dropped, while non-image Markdown links stay (#499).
+        assert_eq!(
+            title_and_body(
+                "Dark mode toggle is hidden on mobile",
+                "The toggle is cut off on small screens.\r\n\r\n<img width=\"1180\" alt=\"Screenshot\" src=\"https://github.com/user-attachments/assets/abc\" />\r\n\r\n![phone](https://github.com/user-attachments/assets/def)\r\n\r\nIt works on desktop. See [docs](https://example.com)."
+            ),
+            "Dark mode toggle is hidden on mobile. The toggle is cut off on small screens. It works on desktop. See [docs](https://example.com)."
         );
         assert_eq!(
             title_and_body("Login hangs", "Only on Safari\n<!-- Thanks! -->"),

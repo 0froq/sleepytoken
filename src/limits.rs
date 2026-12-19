@@ -5,13 +5,16 @@ use regex::Regex;
 
 pub const COMMON_PATTERNS: &[&str] = &[
     r"(?i)hit your (?:[\w-]+ ){0,3}limit",
-    r"(?i)\blimit reached",
-    r"(?i)rate[- ]limit(?:ed| exceeded| reached)",
-    r"(?i)quota (?:exceeded|exhausted)",
+    r"(?i)\b(?:usage|session|hour|weekly|go|plan) limit reached",
+    r"(?im)rate[- ](?:limit (?:exceeded|reached)|limited(?:\s+(?:you|by)\b|[[:punct:]]|\s*$))",
+    r"(?im)(?:^|error:?\s*)quota (?:exceeded|exhausted)",
     r"(?i)exceeded your current quota",
-    r"(?i)resource_exhausted",
-    r"(?i)too many requests",
+    r#"(?i)(?:"resource_exhausted"|resource_exhausted:)"#,
     r"(?i)(?:weekly|daily|monthly) limit (?:(?:was|has been) )?(?:reached|exceeded)",
+];
+
+const FAILURE_ONLY_PATTERNS: &[&str] = &[
+    r"(?i)too many requests",
     r"(?i)\b(?:(?:error|status|code|http)(?:\s+code)?\W{0,3}|http/[\d.]+\s+)429\b",
 ];
 
@@ -23,6 +26,7 @@ pub enum ExitStatus {
 
 pub struct Matcher {
     patterns: Vec<Regex>,
+    failure_patterns: Vec<Regex>,
 }
 
 impl Matcher {
@@ -36,7 +40,14 @@ impl Matcher {
                 patterns.push(re);
             }
         }
-        Matcher { patterns }
+        let failure_patterns = FAILURE_ONLY_PATTERNS
+            .iter()
+            .filter_map(|p| Regex::new(p).ok())
+            .collect();
+        Matcher {
+            patterns,
+            failure_patterns,
+        }
     }
 
     pub fn hit(&self, tail: &str, exit: ExitStatus, total_len: u64) -> bool {
@@ -49,6 +60,10 @@ impl Matcher {
         }
         let window = last_chars(tail, WINDOW_BYTES);
         if self.patterns.iter().any(|re| re.is_match(window)) {
+            return true;
+        }
+        if exit == ExitStatus::Failed && self.failure_patterns.iter().any(|re| re.is_match(window))
+        {
             return true;
         }
 
@@ -279,6 +294,12 @@ mod tests {
             assert!(!m.hit(text, ExitStatus::Ok, 80), "{text}");
             assert!(!m.hit(text, ExitStatus::Failed, 80), "{text}");
         }
+        for reply in [
+            "The login endpoint now returns status 429 after 5 failed tries. Tests pass.",
+            "Clients that send too many requests now get a Retry-After header. Tests pass.",
+        ] {
+            assert!(!m.hit(reply, ExitStatus::Ok, reply.len() as u64), "{reply}");
+        }
     }
 
     #[test]
@@ -303,9 +324,18 @@ mod tests {
             "The workspace is out of credits.",
             "The editor no longer runs out of tokens on long files. Tests pass.",
             "You are out of tokenstore keys.",
+            "The gRPC client now retries RESOURCE_EXHAUSTED with backoff. Tests pass.",
+            "The sync now shows a friendly error when Drive says quota exceeded. Tests pass.",
+            "The upload form now shows a Limit reached badge when the folder is full. Tests pass.",
+            "Rate-limited the login endpoint to 5 tries a minute. Tests pass.",
         ] {
             assert!(!m.hit(reply, ExitStatus::Ok, reply.len() as u64), "{reply}");
         }
+        assert!(m.hit(
+            "[API Error: Quota exceeded for quota metric 'Generate Content API requests per minute']",
+            ExitStatus::Failed,
+            88,
+        ));
         for (text, exit) in [
             ("You're out of credits.", ExitStatus::Failed),
             ("You’re out of credits.", ExitStatus::Failed),
@@ -454,6 +484,11 @@ mod tests {
             "You exceeded your current quota, please check your plan and billing details."
         ));
         assert!(!hits("aider", "Applied edit to src/main.rs"));
+        // A reply that mentions the words mid-line is not a limit (#532)
+        assert!(!hits(
+            "aider",
+            "The checkout now warns about insufficient credits before paying. Tests pass."
+        ));
     }
 
     #[test]
@@ -471,6 +506,11 @@ mod tests {
         // Amp
         assert!(hits("amp", "You have used up your usage balance"));
         assert!(!hits("goose", "Wrote 3 files"));
+        // A reply that mentions the words mid-line is not a limit (#532)
+        assert!(!hits(
+            "goose",
+            "The billing page now shows a Credits exhausted banner. Tests pass."
+        ));
     }
 
     #[test]

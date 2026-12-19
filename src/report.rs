@@ -295,8 +295,11 @@ pub fn write(
         s.push('\n');
         match (&t.branch, &t.repo) {
             (Some(b), Some(repo)) => s.push_str(&format!(
-                "Keep: `git -C {repo} log {b}` and merge it yourself (its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge) · Continue: `sleepytoken pin \"continue {dir}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
+                "Keep: `git -C {repo} log {b}` and merge it yourself (its checkpoint commits skipped your `pre-commit` and `commit-msg` hooks, so run those checks before you merge) · Continue: `sleepytoken pin \"continue {task}\"` · Discard: `git -C {repo} worktree remove {dir} && git -C {repo} branch -D {b}`\n",
                 repo = util::shell_path(repo),
+                // Continue sits in double quotes, where single quotes would become part of the
+                // path, so it takes the plain path as a build task does.
+                task = util::tilde(&t.dir),
                 dir = util::shell_path(&t.dir),
             )),
             _ => s.push_str(&format!(
@@ -327,7 +330,7 @@ pub(crate) fn valid_notify_url(url: &str) -> Option<&str> {
     }
 }
 
-pub fn notify(summary: &str, notify_url: Option<&str>) {
+pub fn notify(summary: &str, notify_url: Option<&str>) -> bool {
     if std::env::var_os("SLEEPYTOKEN_NO_NOTIFY").is_none() && !cfg!(test) {
         if cfg!(target_os = "macos") && util::which("osascript").is_some() {
             let _ = util::run_capture(
@@ -350,11 +353,13 @@ pub fn notify(summary: &str, notify_url: Option<&str>) {
             );
         }
     }
-    if let Some(url) = notify_url.and_then(valid_notify_url)
-        && util::which("curl").is_some()
-    {
-        let _ = util::run_capture(
+    let Some(url) = notify_url.and_then(valid_notify_url) else {
+        return false;
+    };
+    let ok = util::which("curl").is_some()
+        && util::run_capture(
             Command::new("curl").args([
+                "--fail",
                 "-sS",
                 "--max-time",
                 "10",
@@ -366,8 +371,12 @@ pub fn notify(summary: &str, notify_url: Option<&str>) {
                 url,
             ]),
             Duration::from_secs(15),
-        );
+        )
+        .is_some_and(|out| out.ok);
+    if !ok {
+        eprintln!("could not send the summary to {url}");
     }
+    ok
 }
 
 #[cfg(test)]
@@ -831,6 +840,49 @@ mod tests {
     }
 
     #[test]
+    fn continue_line_for_a_fix_in_a_folder_with_a_space_has_no_single_quotes() {
+        let dir = tempfile::tempdir().unwrap();
+        let night = dir.path().join("My Nights");
+        let task_dir = night.join("fix-login");
+        std::fs::create_dir_all(&task_dir).unwrap();
+        let task = Task {
+            slug: "fix-login".into(),
+            title: "Fix login".into(),
+            kind: "fix".into(),
+            why: String::new(),
+            brief: String::new(),
+            repo: Some(dir.path().join("app")),
+            from: vec![],
+            dir: task_dir.clone(),
+            branch: Some("sleepytoken/2026-12-16-fix-login".into()),
+            status: Status::Done,
+            agents: vec!["codex".into()],
+            last_agent: None,
+            runs: 1,
+            failures: 0,
+            note: String::new(),
+            limited_by: vec![],
+        };
+        let now = Local::now();
+        write(&night, &[task], &[agent_state("codex", 1, 0)], now, now).unwrap();
+        let report = std::fs::read_to_string(night.join("REPORT.md")).unwrap();
+        let keep = report
+            .lines()
+            .find(|l| l.starts_with("Keep: "))
+            .expect(&report);
+        let expected = format!(
+            "Continue: `sleepytoken pin \"continue {}\"`",
+            util::tilde(&task_dir)
+        );
+        assert!(keep.contains(&expected), "{keep}");
+        // Discard is not in double quotes and stays quoted for the shell.
+        assert!(
+            keep.contains(&format!("worktree remove {}", util::shell_path(&task_dir))),
+            "{keep}"
+        );
+    }
+
+    #[test]
     fn valid_notify_url_requires_http_scheme() {
         assert_eq!(
             valid_notify_url("https://ntfy.sh/sleepytoken"),
@@ -860,9 +912,37 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).into_owned()
         });
         let url = format!("http://{addr}/sleepytoken");
-        notify("2 done, 0 in progress", Some(&url));
+        assert!(notify("2 done, 0 in progress", Some(&url)));
         let req = handle.join().unwrap();
         assert!(req.contains("Title: sleepytoken"), "{req}");
         assert!(req.contains("2 done, 0 in progress"), "{req}");
+    }
+
+    #[test]
+    fn notify_url_returns_false_when_post_fails_or_gets_404() {
+        if util::which("curl").is_none() {
+            return;
+        }
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_addr = closed.local_addr().unwrap();
+        drop(closed);
+        assert!(!notify(
+            "2 done, 0 in progress",
+            Some(&format!("http://{closed_addr}/sleepytoken"))
+        ));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ =
+                stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found");
+        });
+        let url = format!("http://{addr}/missing");
+        assert!(!notify("2 done, 0 in progress", Some(&url)));
+        handle.join().unwrap();
     }
 }

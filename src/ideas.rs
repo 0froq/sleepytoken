@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -48,21 +49,56 @@ fn medium() -> Option<&'static Regex> {
 }
 
 pub fn starts_like_idea(line: &str) -> bool {
+    marker_label(line) == Some(true)
+}
+
+pub fn bare_label(line: &str) -> bool {
+    marker_label(line) == Some(false)
+}
+
+fn marker_label(line: &str) -> Option<bool> {
     static R: OnceLock<Option<Regex>> = OnceLock::new();
-    R.get_or_init(|| {
-        Regex::new(
-            r"(?i)^(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?(?:todo|idea|ideas|next|next steps?|later|someday|follow[- ]?ups?|backlog|not done|wishlist|open questions?|fikir)\b\s*(?:\*\*|__)?\s*[:\-–]"
-        )
-        .ok()
-    })
-    .as_ref()
-    .is_some_and(|re| re.is_match(line))
+    let caps = R
+        .get_or_init(|| {
+            Regex::new(
+                r"(?i)^(?:[-*+]\s+|\d+[.)]\s+)?(\*\*|__)?(?:todo|idea|ideas|next|next steps?|later|someday|follow[- ]?ups?|backlog|not done|wishlist|open questions?|fikir)\b\s*(?:\*\*|__)?\s*[:\-–](.*)$",
+            )
+            .ok()
+        })
+        .as_ref()
+        .and_then(|re| re.captures(line))?;
+    let mut rest = caps.get(2).map_or("", |m| m.as_str()).trim_start();
+    if let Some(open) = caps.get(1).map(|m| m.as_str()) {
+        rest = rest.strip_prefix(open).unwrap_or(rest);
+    }
+    Some(!rest.trim().is_empty())
 }
 
 pub fn idea_heading(heading: &str) -> bool {
+    static EXCLUDE: OnceLock<Option<Regex>> = OnceLock::new();
+    static NOT_DONE: OnceLock<Option<Regex>> = OnceLock::new();
+    static DONE: OnceLock<Option<Regex>> = OnceLock::new();
     static R: OnceLock<Option<Regex>> = OnceLock::new();
+    if EXCLUDE
+        .get_or_init(|| Regex::new(r"(?i)\b(?:rejected|dropped|discarded|abandoned)\b").ok())
+        .as_ref()
+        .is_some_and(|re| re.is_match(heading))
+    {
+        return false;
+    }
+    let without_not_done = NOT_DONE
+        .get_or_init(|| Regex::new(r"(?i)\bnot\s+done\b").ok())
+        .as_ref()
+        .map_or(Cow::Borrowed(heading), |re| re.replace_all(heading, ""));
+    if DONE
+        .get_or_init(|| Regex::new(r"(?i)\bdone\b").ok())
+        .as_ref()
+        .is_some_and(|re| re.is_match(&without_not_done))
+    {
+        return false;
+    }
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(ideas?|to[- ]?dos?|next steps?|later|someday|backlog|wishlist|follow[- ]?ups?|not done|open questions?|roadmap|plans?)\b")
+        Regex::new(r"(?i)\b(ideas?|to[- ]?dos?|next steps?|later|someday|backlog|wishlist|follow[- ]?ups?|not done|open questions?|roadmap|plans?|fikir(?:ler)?|yap[ıiİ]lacaklar)\b")
             .ok()
     })
     .as_ref()
@@ -96,7 +132,12 @@ pub fn redact(text: &str) -> String {
             // a dict, `"password": "..."`. A quoted value is hidden up to its closing quote,
             // spaces and escaped quotes like `\"` included. `primary_key` and `foreign_key` are not secrets, so the names
             // ending in `key` are listed one by one.
-            r#"(?i)["']?(?:password|passwd|secret[_-]?key|private[_-]?key|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
+            r#"(?i)["']?(?:password|passwd|passphrase|secret[_-]?key|private[_-]?key|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
+            // `pwd` and `pass` are short, so they count only as a whole name or after `_` or `-`
+            // (`MYSQL_PWD`, `DB_PASS`), not inside `bypass` or `compass`. The whole name goes
+            // with the value, prefix included (`MYSQL_`). Only the character before it and the
+            // dashes of a flag (`--pass=x`) are kept, through `${1}`, as `--password=x` is.
+            r#"(?i)((?:^|[^A-Za-z0-9_\-])-{0,2})["']?(?:[A-Za-z0-9]+[_-])*(?:pwd|pass)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
         ]
         .iter()
         .filter_map(|p| Regex::new(p).ok())
@@ -126,7 +167,7 @@ pub fn redact(text: &str) -> String {
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     for re in patterns {
-        // Only the `sk-` pattern has a group; for the others `${1}` is empty.
+        // Only the `sk-` and `pwd`/`pass` patterns have a group; for the others `${1}` is empty.
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     // An email address. `logo@2x.png` is an image at twice the size, not an address: what
@@ -350,6 +391,8 @@ mod tests {
         assert!(starts_like_idea("1. Idea: a menu bar app"));
         assert!(starts_like_idea("2) Idea: a menu bar app"));
         assert!(starts_like_idea("Next steps - ship it"));
+        assert!(!starts_like_idea("Next steps:"));
+        assert!(!starts_like_idea("**TODO:**"));
         assert!(!starts_like_idea("Traces are examined later with the CLI:"));
         assert!(idea_heading("Next steps"));
         assert!(!idea_heading("Breaking Changes"));
@@ -357,6 +400,14 @@ mod tests {
             assert!(idea_heading(heading), "{heading} is not an idea heading");
         }
         assert!(!idea_heading("Todoist export"));
+        assert!(!idea_heading("Rejected ideas"));
+        assert!(!idea_heading("Dropped ideas"));
+        assert!(!idea_heading("Done"));
+        assert!(idea_heading("Not done"));
+        for tr in ["Fikir", "Fikirler", "Yapılacaklar", "YAPILACAKLAR"] {
+            assert!(idea_heading(tr), "{tr} should be an idea heading");
+        }
+        assert!(!idea_heading("Fikirlerim"));
     }
 
     #[test]
@@ -367,6 +418,32 @@ mod tests {
         assert!(!t.contains("example.com"));
         assert!(!t.contains("xyz123"));
         assert_eq!(redact("upgrade to react@18.3.1"), "upgrade to react@18.3.1");
+        assert_eq!(
+            redact("Move MYSQL_PWD=hunter2 out of the deploy script into the vault"),
+            "Move [redacted] out of the deploy script into the vault"
+        );
+        assert_eq!(
+            redact("Move DB_PASS=hunter2 out of the compose file into the vault"),
+            "Move [redacted] out of the compose file into the vault"
+        );
+        assert_eq!(
+            redact("Set the backup passphrase: tr0ub4dor in the new restic repo"),
+            "Set the backup [redacted] in the new restic repo"
+        );
+        for (text, want) in [
+            (r#"{"db_pass": "x y"}"#, "{[redacted]}"),
+            (r#"{"MYSQL_PWD":"s3"}"#, "{[redacted]}"),
+            ("PASS=x", "[redacted]"),
+            ("DB_PASS = abc", "[redacted]"),
+            ("run --pass=hunter2 now", "run --[redacted] now"),
+            ("run -pass=hunter2 now", "run -[redacted] now"),
+            ("run --password=hunter2 now", "run --[redacted] now"),
+        ] {
+            assert_eq!(redact(text), want, "{text}");
+        }
+        for kept in ["bypass = true", "compass: north", "passport: valid"] {
+            assert_eq!(redact(kept), kept);
+        }
     }
 
     #[test]

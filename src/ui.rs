@@ -1,6 +1,21 @@
 use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static KEEP_GOING: AtomicBool = AtomicBool::new(false);
+
+/// `run` calls this so a closed stdout (`run | less`, then `q`) only stops the printing.
+pub fn keep_going_when_stdout_closes() {
+    KEEP_GOING.store(true, Ordering::Relaxed);
+}
+
+/// A closed stdout ends a read-only command quietly, but not a night in `run`.
+pub fn stdout_closed() {
+    if !KEEP_GOING.load(Ordering::Relaxed) {
+        std::process::exit(0);
+    }
+}
 
 /// Like `println!`, but a closed stdout (e.g. `sleepytoken replay | head`) exits
 /// quietly instead of panicking.
@@ -9,7 +24,7 @@ macro_rules! safe_println {
         if let Err(e) = writeln!(std::io::stdout(), $($arg)*)
             && e.kind() == std::io::ErrorKind::BrokenPipe
         {
-            std::process::exit(0);
+            $crate::ui::stdout_closed();
         }
     }};
 }
@@ -22,7 +37,7 @@ macro_rules! safe_print {
         if let Err(e) = write!(std::io::stdout(), $($arg)*)
             && e.kind() == std::io::ErrorKind::BrokenPipe
         {
-            std::process::exit(0);
+            $crate::ui::stdout_closed();
         }
     }};
 }

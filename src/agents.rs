@@ -89,7 +89,7 @@ const BUILTINS: &[Builtin] = &[
         command: &["gemini", "--approval-mode", "yolo", "{prompt}"],
         limits: &[
             r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
-            r"(?i)RESOURCE_EXHAUSTED",
+            r#"(?i)(?:"RESOURCE_EXHAUSTED"|RESOURCE_EXHAUSTED:)"#,
         ],
         // `.jsonl` since Gemini CLI writes one record per line; `.json` before that.
         sessions: &[("~/.gemini/tmp", &["json", "jsonl"], Some("/chats/"))],
@@ -110,8 +110,7 @@ const BUILTINS: &[Builtin] = &[
         ],
         limits: &[
             r"(?i)(?:quota (?:limit (?:reached|exceeded)|reached)|out of quota|insufficient quota)",
-            r"(?i)RESOURCE_EXHAUSTED",
-            r"(?i)(?:5-hour|five[- ]hour) limit",
+            r#"(?i)(?:"RESOURCE_EXHAUSTED"|RESOURCE_EXHAUSTED:)"#,
         ],
         sessions: &[
             (
@@ -219,7 +218,7 @@ const BUILTINS: &[Builtin] = &[
     Builtin {
         name: "goose",
         command: &["goose", "run", "-t", "{prompt}"],
-        limits: &[r"(?i)credits exhausted"],
+        limits: &[r"(?im)^\s*credits exhausted\b"],
         // `sessions.db` since goose 1.10; the `.jsonl` files of older versions stay on disk.
         sessions: &[("~/.local/share/goose/sessions", &["jsonl", "db"], None)],
         usage: UsageKind::None,
@@ -240,7 +239,7 @@ const BUILTINS: &[Builtin] = &[
             "--message",
             "{prompt}",
         ],
-        limits: &[r"(?i)insufficient credits"],
+        limits: &[r"(?im)^\s*insufficient credits\b"],
         sessions: &[],
         usage: UsageKind::None,
     },
@@ -642,7 +641,23 @@ command = ["/bin/echo"]
                 "{name}"
             );
             assert!(
+                !matcher.hit(
+                    "Uploads now stop after a 5-hour limit of inactivity. Tests pass.",
+                    crate::limits::ExitStatus::Ok,
+                    "Uploads now stop after a 5-hour limit of inactivity. Tests pass.".len() as u64,
+                ),
+                "{name}"
+            );
+            assert!(
                 matcher.hit("Quota limit reached", crate::limits::ExitStatus::Failed, 19),
+                "{name}"
+            );
+            assert!(
+                matcher.hit(
+                    "5-hour limit reached",
+                    crate::limits::ExitStatus::Failed,
+                    20
+                ),
                 "{name}"
             );
             assert!(
@@ -665,6 +680,16 @@ command = ["/bin/echo"]
                 ),
                 "{name}"
             );
+            if name != "qwen" {
+                assert!(
+                    matcher.hit(
+                        r#"{"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}}"#,
+                        crate::limits::ExitStatus::Failed,
+                        58,
+                    ),
+                    "{name}"
+                );
+            }
             assert!(
                 matcher.hit(
                     "5-hour limit reached",
