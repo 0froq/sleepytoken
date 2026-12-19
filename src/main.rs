@@ -514,12 +514,17 @@ fn real_main(cli: Cli) -> Result<()> {
                 ui::ok(&format!("already pinned for tonight: {}", line.trim()));
                 return Ok(());
             }
-            std::fs::create_dir_all(path.parent().unwrap_or(&util::state_dir()))?;
+            let dir = path
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(util::state_dir);
+            std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
             let mut f = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(&path)?;
-            writeln!(f, "- {line}")?;
+                .open(&path)
+                .with_context(|| format!("writing {}", path.display()))?;
+            writeln!(f, "- {line}").with_context(|| format!("writing {}", path.display()))?;
             ui::ok(&format!("pinned for tonight: {line}"));
             Ok(())
         }

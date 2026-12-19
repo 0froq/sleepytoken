@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `pin` names the folder or file it cannot write, like `creating /tmp/x/locked/sub: Permission denied (os error 13)` or `writing /tmp/x/locked/queue.md: Permission denied (os error 13)`. Before, it printed only `Permission denied (os error 13)`, with no way to tell which path was the problem (#533).
 - Markdown notes: a spaced thematic break like `- - - - - - - - - - - -` or `* * * * * * * * * * * *` under `## Ideas` or in an Obsidian `[!todo]` callout is a break, not an idea. Before, it was read as a list item and reached the picker as an idea of dashes or stars.
 - `pin --repo ~/code/app "fix the login loop"` and `run "fix the login loop" --repo ~/code/app` make the task a fix in that git repository, in a worktree on a branch of its own, as the fixes the picker chooses are (#581). Before, a pin or prompt was always built in an empty folder, with no way to name the repository. A folder that is not a git repository is refused.
 - goose and aider stop for the night only when `credits exhausted` or `insufficient credits` starts a line, as their real limit messages do. Before, a short reply that mentioned them, like `The billing page now shows a Credits exhausted banner. Tests pass.`, put the task back in the queue as if the agent were out of credits (#532, #548 by @jay23606).

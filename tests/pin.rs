@@ -26,6 +26,36 @@ fn pin_blank_text_fails_without_writing_queue() {
     }
 }
 
+/// A queue that cannot be written names the folder or file in the error (issue #533).
+#[cfg(unix)]
+#[test]
+fn pin_unwritable_home_names_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let locked = tmp.path().join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(locked.join("probe"), "").is_ok() {
+        return;
+    }
+
+    let out = run(&locked, &["pin", "Write the release notes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("queue.md"), "stderr: {stderr}");
+
+    let sub = locked.join("sub");
+    let out = run(&sub, &["pin", "Write the release notes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("creating") && stderr.contains("sub"),
+        "stderr: {stderr}"
+    );
+
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 /// `pin "continue <folder>"` needs a task folder with a TASK.md; a typo fails and queues nothing (issue #150).
 #[test]
 fn pin_continue_needs_a_task_folder() {
