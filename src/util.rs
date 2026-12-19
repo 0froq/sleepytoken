@@ -365,36 +365,56 @@ pub fn slug(text: &str) -> String {
 }
 
 fn ascii_fold(ch: char) -> Option<&'static str> {
-    // Latin-1 and Latin Extended-A letters, lower and upper case, as their plain letters.
+    // Latin-1, Latin Extended-A and the Vietnamese letters (`ơ`, `ư` and Latin Extended Additional), lower and
+    // upper case, as their plain letters.
     // `İ` lower-cases to `i` plus a combining dot, so it is named here.
     if ch == 'İ' {
         return Some("i");
     }
     Some(match ch.to_lowercase().next().unwrap_or(ch) {
-        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' | '\u{1ea0}'..='\u{1eb7}' => {
+            "a"
+        }
         'æ' => "ae",
         'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
         'ď' | 'đ' | 'ð' => "d",
-        'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | '\u{1eb8}'..='\u{1ec7}' => {
+            "e"
+        }
         'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
         'ĥ' | 'ħ' => "h",
-        'í' | 'ì' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'í' | 'ì' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | '\u{1ec8}'..='\u{1ecb}' => {
+            "i"
+        }
         'ĳ' => "ij",
         'ĵ' => "j",
         'ķ' | 'ĸ' => "k",
         'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
         'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' => "n",
         'ŋ' => "ng",
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ơ' | '\u{1ecc}'..='\u{1ee3}' => {
+            "o"
+        }
         'œ' => "oe",
         'ŕ' | 'ŗ' | 'ř' => "r",
         'ś' | 'ŝ' | 'ş' | 'š' | 'ſ' => "s",
         'ß' => "ss",
         'ţ' | 'ť' | 'ŧ' => "t",
         'þ' => "th",
-        'ú' | 'ù' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ú'
+        | 'ù'
+        | 'û'
+        | 'ü'
+        | 'ũ'
+        | 'ū'
+        | 'ŭ'
+        | 'ů'
+        | 'ű'
+        | 'ų'
+        | 'ư'
+        | '\u{1ee4}'..='\u{1ef1}' => "u",
         'ŵ' => "w",
-        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ý' | 'ÿ' | 'ŷ' | '\u{1ef2}'..='\u{1ef9}' => "y",
         'ź' | 'ż' | 'ž' => "z",
         _ => return None,
     })
@@ -717,6 +737,14 @@ mod tests {
         assert_eq!(slug("Œuvre Þing"), "oeuvre-thing");
         assert_eq!(slug("ĳsselmeer Ĳssel"), "ijsselmeer-ijssel");
         assert_eq!(slug("Ŋoŋo kĸ ŉ ſ"), "ngongo-kk-n-s");
+        // Vietnamese keeps its words whole.
+        assert_eq!(slug("Sửa lỗi đăng nhập"), "sua-loi-dang-nhap");
+        assert_eq!(slug("Việt Nam"), "viet-nam");
+        assert_eq!(slug("Thêm tính năng tìm kiếm"), "them-tinh-nang-tim-kiem");
+        assert_eq!(slug("ƠƯ ơư ỲỴỶỸ"), "ou-ou-yyyy");
+        for ch in ('\u{1ea0}'..='\u{1ef9}').filter(|c| c.is_alphabetic()) {
+            assert!(ascii_fold(ch).is_some(), "{ch} (U+{:04X})", ch as u32);
+        }
         // Every letter of Latin-1 and Latin Extended-A has a fold.
         for ch in
             ('\u{c0}'..='\u{17f}').filter(|c| c.is_alphabetic() && *c != '\u{f7}' && *c != '\u{d7}')
