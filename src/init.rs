@@ -356,6 +356,7 @@ fn format_show_with(
     }
     cfg.check_retry_minutes()?;
     cfg.check_reserves()?;
+    cfg.check_agents()?;
 
     let path = default_config_path(explicit);
     let state = if path.is_file() {
@@ -559,6 +560,12 @@ fn format_show_with(
                 Some([]) | None => {}
                 Some(sessions) => notes.push(format!("sessions: {}", found(sessions))),
             }
+            if let Some(like) = &over.like {
+                notes.push(format!("like {like}"));
+            }
+            if let Some(dir) = &over.config_dir {
+                notes.push(format!("config_dir {dir}"));
+            }
             let mut invalid_patterns = Vec::new();
             let mut empty_pattern = false;
             if let Some(patterns) = &over.limit_patterns
@@ -576,8 +583,10 @@ fn format_show_with(
             }
             // `agents::all` drops a table that is neither a built-in agent nor has a command, so
             // say so instead of showing it as applied (#134).
-            let ignored =
-                !agents::is_builtin(name) && over.command.as_ref().is_none_or(|cmd| cmd.is_empty());
+            let ignored = !agents::is_builtin(name)
+                && over.like.is_none()
+                && over.config_dir.is_none()
+                && over.command.as_ref().is_none_or(|cmd| cmd.is_empty());
             // A reserve needs a percent left, which only Codex, `agy` and Gemini with
             // `daily_requests` report (#317): say so instead of showing it as set. A disabled
             // or unknown agent already says why it does nothing, so it gets no second note.
@@ -596,6 +605,18 @@ fn format_show_with(
                 shown.push(ui::amber(&format!(
                     "(not used: {name} reports no percent left)"
                 )));
+            }
+            if let Some(dir) = agents::missing_config_dir(name, over) {
+                shown.push(ui::amber(&format!(
+                    "(config_dir not found: {dir}; the agent has no login or sessions there yet)"
+                )));
+            }
+            if over.like.is_some()
+                && command_not_found.is_none()
+                && let Some(a) = agents.iter().find(|a| &a.name == name)
+                && a.path.is_none()
+            {
+                command_not_found = a.command.first().cloned();
             }
             if let Some(bin) = command_not_found {
                 shown.push(ui::amber(&format!("({bin} not found)")));

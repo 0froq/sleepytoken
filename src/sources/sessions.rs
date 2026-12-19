@@ -908,6 +908,8 @@ mod tests {
             reserve_percent: None,
             daily_requests: None,
             path: None,
+            like: None,
+            env: Vec::new(),
         };
         let elsewhere = root.path().join("nights");
         let (items, files, _) = read_agent(&agent, 21, &elsewhere);

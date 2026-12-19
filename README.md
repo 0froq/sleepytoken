@@ -240,6 +240,16 @@ limit_patterns = ["(?mR)^Billing account balance exhausted$"]
 sessions = ["~/.my-agent/sessions"]  # replaces the built-in folders (.jsonl, .json, .zst); [] keeps them
 ```
 
+**A second account.** `like` runs a built-in agent again with the files of another login, for example a personal and a work Claude subscription. They work in parallel and take over from each other like any two agents:
+
+```toml
+[agents.claude-work]
+like = "claude"                 # or "codex"
+config_dir = "~/.claude-work"   # set as CLAUDE_CONFIG_DIR (CODEX_HOME for codex); sign in once with it set
+```
+
+The entry keeps the built-in command, with its disallowed tools, its limit patterns and its usage reading, and reads sessions and limit resets from `config_dir` only. `limit_patterns`, `reserve_percent` and `enabled` work as for any agent. `command` and `sessions` are refused together with `like`, so the safety list cannot be dropped by accident: write a whole `[agents.<name>]` with `command` instead if you need your own. Only `claude` and `codex` have a home folder variable, so `like` names one of them. An unknown `like`, a missing `config_dir`, or a folder another agent already uses (two accounts would share their usage) stops `run` and `sleepytoken config` with a message; a folder that does not exist yet is marked `(config_dir not found)`.
+
 sleepytoken keeps these files in `~/.sleepytoken`:
 
 - `config.toml`: the file above.

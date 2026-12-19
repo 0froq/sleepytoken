@@ -42,6 +42,12 @@ pub struct AgentOverride {
     pub sessions: Option<Vec<String>>,
     pub reserve_percent: Option<f64>,
     pub daily_requests: Option<u64>,
+    /// Another account of a built-in agent: the entry runs that agent's own command, limit
+    /// patterns and usage reading. Needs `config_dir`.
+    pub like: Option<String>,
+    /// The folder of that account, like `~/.claude-work`: it is set as `CLAUDE_CONFIG_DIR`
+    /// (or `CODEX_HOME` for codex), and sessions and limits are read from it.
+    pub config_dir: Option<String>,
 }
 
 impl Config {
@@ -63,6 +69,19 @@ impl Config {
                     "[agents.{name}] reserve_percent must be between 0 and 100 (got {r})"
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// Every `like` and `config_dir` must name an account sleepytoken can run: a built-in agent
+    /// with a home variable, a folder of its own, and no `command` that would drop the built-in
+    /// safety list.
+    pub fn check_agents(&self) -> Result<()> {
+        if let Some((name, msg)) = crate::agents::account_problems(self, |k| std::env::var(k).ok())
+            .into_iter()
+            .next()
+        {
+            anyhow::bail!("[agents.{name}] {msg}");
         }
         Ok(())
     }

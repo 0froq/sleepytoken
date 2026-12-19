@@ -348,6 +348,7 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             cfg.check_retry_minutes()?;
             cfg.check_reserves()?;
+            cfg.check_agents()?;
             let now = Local::now();
             let until_eff = until.or_else(|| cfg.wake.clone());
             let sched = schedule::Schedule::resolve(
