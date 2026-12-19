@@ -184,7 +184,7 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
     items
 }
 
-/// The comment from its `TODO` or `FIXME` up to a closing `*/` or `-->`:
+/// The comment from its `TODO` or `FIXME` up to a closing `*/`, `-->`, `-}` and the like:
 /// code before or after it is not part of the idea.
 fn todo_text(line: &str) -> &str {
     let start = ["TODO:", "TODO(", "FIXME:", "FIXME("]
@@ -193,11 +193,13 @@ fn todo_text(line: &str) -> &str {
         .min()
         .unwrap_or(0);
     let text = &line[start..];
-    let end = ["*/", "-->", "#}", "--}}", "%>", "*)"]
-        .iter()
-        .filter_map(|mark| text.find(mark))
-        .min()
-        .unwrap_or(text.len());
+    let end = [
+        "*/", "-->", "#}", "--}}", "%>", "*)", "-}", "|#", "?>", "*@",
+    ]
+    .iter()
+    .filter_map(|mark| text.find(mark))
+    .min()
+    .unwrap_or(text.len());
     text[..end].trim_end_matches(|c: char| c == '*' || c.is_whitespace())
 }
 
@@ -594,6 +596,26 @@ mod tests {
         assert_eq!(
             todo_text("<%# TODO: move the footer links into a partial %>"),
             "TODO: move the footer links into a partial"
+        );
+        assert_eq!(
+            todo_text("{- TODO: replace the fold with a monad -}"),
+            "TODO: replace the fold with a monad"
+        );
+        assert_eq!(
+            todo_text("#| TODO: split this macro in two |# (defmacro x)"),
+            "TODO: split this macro in two"
+        );
+        assert_eq!(
+            todo_text("<?php /* TODO: escape the title */ ?>"),
+            "TODO: escape the title"
+        );
+        assert_eq!(
+            todo_text("<?php // TODO: escape the title ?>"),
+            "TODO: escape the title"
+        );
+        assert_eq!(
+            todo_text("@* TODO: move the header into a layout *@"),
+            "TODO: move the header into a layout"
         );
         assert_eq!(
             todo_text("(* TODO: handle the empty list case in the parser *)"),
