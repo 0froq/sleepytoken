@@ -170,7 +170,7 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 
     let clock = re(
         &CLOCK,
-        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?:\s*\(([^()\s]+)\)|\s+([a-z]+/[a-z0-9_+\-/]+)\b|\s+(utc|gmt|[ecmp][sd]?t)\b)?",
+        r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?:\s*\(([^()\s]+)\)|\s+([a-z]+/[a-z0-9_+\-/]+)\b|\s+(utc|gmt|[ecmp][sd]?t)(?:([+-])(\d{1,2})(?::?(\d{2}))?)?\b)?",
     )?;
     let c = clock.captures_iter(text).last()?;
     let mut hour: u32 = c[4].parse().ok()?;
@@ -186,6 +186,20 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
     // Claude Code names the zone it wrote the time in, like
     // `resets 3pm (America/New_York)`; that zone may not be this machine's.
     // A time without a zone, or with one that is not known, is local.
+    // `UTC+03:00` or `GMT-5` is a fixed offset from UTC; an offset after
+    // another abbreviation is not one this reads, so that time is local.
+    if let Some(sign) = c.get(10) {
+        let abbreviation = c[9].to_ascii_uppercase();
+        let hours: i32 = c[11].parse().ok()?;
+        let minutes: i32 = c.get(12).map_or(Some(0), |m| m.as_str().parse().ok())?;
+        let seconds = (hours * 60 + minutes) * 60 * if sign.as_str() == "-" { -1 } else { 1 };
+        return match chrono::FixedOffset::east_opt(seconds) {
+            Some(offset) if abbreviation == "UTC" || abbreviation == "GMT" => {
+                clock_reset(&offset, &c, time, now)
+            }
+            _ => clock_reset(&Local, &c, time, now),
+        };
+    }
     let zone = c
         .get(7)
         .or(c.get(8))
@@ -202,16 +216,15 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
 /// matching city keeps it.
 fn named_zone(name: &str) -> Option<chrono_tz::Tz> {
     use chrono_tz::America::{Chicago, Denver, Los_Angeles, New_York};
-    if let Ok(tz) = name.parse::<chrono_tz::Tz>() {
-        return Some(tz);
-    }
+    // The abbreviations come first: tzdata also has `EST` and `MST`, as fixed
+    // offsets that keep no daylight saving.
     Some(match name.to_ascii_uppercase().as_str() {
         "UTC" | "GMT" | "Z" => chrono_tz::UTC,
         "ET" | "EST" | "EDT" => New_York,
         "CT" | "CST" | "CDT" => Chicago,
         "MT" | "MST" | "MDT" => Denver,
         "PT" | "PST" | "PDT" => Los_Angeles,
-        _ => return None,
+        _ => return name.parse::<chrono_tz::Tz>().ok(),
     })
 }
 
@@ -253,20 +266,32 @@ fn clock_reset<Tz: TimeZone>(
                 }
             }
         };
-        return tz
-            .from_local_datetime(&date.and_time(time))
-            .earliest()
+        return wall_clock(tz, date.and_time(time))
+            .first()
             .map(|t| t.with_timezone(&Local));
     }
-    let today = tz
-        .from_local_datetime(&now.date_naive().and_time(time))
-        .earliest()?;
-    let reset = if today <= now {
-        today + Duration::days(1)
-    } else {
-        today
-    };
-    Some(reset.with_timezone(&Local))
+    // The first time this clock time comes round after now: later today, or on
+    // a coming date in `tz`, so a daylight-saving change keeps the clock time.
+    let today = now.date_naive();
+    (0..3)
+        .filter_map(|days| today.checked_add_days(chrono::Days::new(days)))
+        .flat_map(|date| wall_clock(tz, date.and_time(time)))
+        .find(|t| *t > now)
+        .map(|t| t.with_timezone(&Local))
+}
+
+/// The instants a wall-clock time names in `tz`: both of them in the hour the
+/// clocks repeat, and the time an hour on in the hour they skip.
+fn wall_clock<Tz: TimeZone>(tz: &Tz, local: chrono::NaiveDateTime) -> Vec<DateTime<Tz>> {
+    match tz.from_local_datetime(&local) {
+        chrono::LocalResult::Single(t) => vec![t],
+        chrono::LocalResult::Ambiguous(first, second) => vec![first, second],
+        chrono::LocalResult::None => tz
+            .from_local_datetime(&(local - Duration::hours(1)))
+            .earliest()
+            .map(|t| vec![t + Duration::hours(1)])
+            .unwrap_or_default(),
+    }
 }
 
 fn month_number(name: &str) -> Option<u32> {
@@ -787,6 +812,77 @@ mod tests {
                 zoned(chrono_tz::America::Chicago, 2027, 1, 2, 9, 0),
             ),
             ("resets 7pm GMT", zoned(chrono_tz::UTC, 2026, 12, 8, 19, 0)),
+        ] {
+            assert_eq!(parse_reset(text, now), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn us_abbreviations_keep_daylight_saving_in_summer() {
+        // 12:00 UTC on Jul 1: New York is UTC-4 and Denver UTC-6, not the
+        // fixed -5 and -7 of tzdata's `EST` and `MST`.
+        let now = zoned(chrono_tz::UTC, 2026, 7, 1, 12, 0);
+        for (text, want) in [
+            (
+                "try again at 5pm EST",
+                zoned(chrono_tz::UTC, 2026, 7, 1, 21, 0),
+            ),
+            ("resets 5pm (EST)", zoned(chrono_tz::UTC, 2026, 7, 1, 21, 0)),
+            ("resets 5pm MST", zoned(chrono_tz::UTC, 2026, 7, 1, 23, 0)),
+            (
+                "resets Jul 15, 2027 at 5pm EST",
+                zoned(chrono_tz::UTC, 2027, 7, 15, 21, 0),
+            ),
+            (
+                "resets 5pm (America/New_York)",
+                zoned(chrono_tz::UTC, 2026, 7, 1, 21, 0),
+            ),
+        ] {
+            assert_eq!(parse_reset(text, now), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_utc_offset_is_read_with_its_offset() {
+        let now = zoned(chrono_tz::UTC, 2026, 12, 8, 5, 0);
+        for (text, want) in [
+            (
+                "resets at 9am UTC+03:00",
+                zoned(chrono_tz::UTC, 2026, 12, 8, 6, 0),
+            ),
+            (
+                "resets 3pm GMT-5",
+                zoned(chrono_tz::UTC, 2026, 12, 8, 20, 0),
+            ),
+            (
+                "resets at 9am UTC",
+                zoned(chrono_tz::UTC, 2026, 12, 8, 9, 0),
+            ),
+        ] {
+            assert_eq!(parse_reset(text, now), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_clock_reset_keeps_its_clock_time_across_a_daylight_saving_change() {
+        use chrono_tz::America::{Los_Angeles, New_York};
+        let utc = |mo, d, h, mi| zoned(chrono_tz::UTC, 2026, mo, d, h, mi);
+        for (text, now, want) in [
+            // Today's 9am has passed; tomorrow's comes after the clocks go forward.
+            (
+                "resets 9am ET",
+                utc(3, 7, 16, 0),
+                zoned(New_York, 2026, 3, 8, 9, 0),
+            ),
+            (
+                "resets 9am PT",
+                utc(3, 8, 2, 0),
+                zoned(Los_Angeles, 2026, 3, 8, 9, 0),
+            ),
+            // 2:30am is skipped on Mar 8 in New York; it is read an hour on.
+            ("resets 2:30am ET", utc(3, 8, 5, 0), utc(3, 8, 7, 30)),
+            // 1:30am comes twice on Nov 1 in Los Angeles; the second is still ahead.
+            ("resets 1:30am PT", utc(11, 1, 8, 45), utc(11, 1, 9, 30)),
         ] {
             assert_eq!(parse_reset(text, now), Some(want), "{text}");
         }
