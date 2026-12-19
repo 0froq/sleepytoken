@@ -194,7 +194,7 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         let minutes: i32 = c.get(12).map_or(Some(0), |m| m.as_str().parse().ok())?;
         let seconds = (hours * 60 + minutes) * 60 * if sign.as_str() == "-" { -1 } else { 1 };
         return match chrono::FixedOffset::east_opt(seconds) {
-            Some(offset) if abbreviation == "UTC" || abbreviation == "GMT" => {
+            Some(offset) if minutes < 60 && (abbreviation == "UTC" || abbreviation == "GMT") => {
                 clock_reset(&offset, &c, time, now)
             }
             _ => clock_reset(&Local, &c, time, now),
@@ -861,6 +861,11 @@ mod tests {
         ] {
             assert_eq!(parse_reset(text, now), Some(want), "{text}");
         }
+        // Minutes past 59 are not an offset, so the time is local.
+        assert_eq!(
+            parse_reset("resets at 9am UTC+00:99", now),
+            parse_reset("resets at 9am", now)
+        );
     }
 
     #[test]
