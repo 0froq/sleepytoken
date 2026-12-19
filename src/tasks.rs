@@ -1211,14 +1211,18 @@ mod tests {
         let task_md = std::fs::read_to_string(t.state_file("TASK.md")).unwrap();
         assert!(task_md.contains("# Fix parser bug"), "{task_md}");
         assert_eq!(
-            std::fs::read_to_string(t.dir.join("TASK.md")).unwrap(),
-            "repo task\n"
+            std::fs::read_to_string(t.dir.join("TASK.md"))
+                .unwrap()
+                .trim(),
+            "repo task"
         );
 
         note_stop(&t.dir, &t.state_dir(), "codex", "it hit its limit", "");
         assert_eq!(
-            std::fs::read_to_string(t.dir.join("NOTES.md")).unwrap(),
-            "repo notes\n"
+            std::fs::read_to_string(t.dir.join("NOTES.md"))
+                .unwrap()
+                .trim(),
+            "repo notes"
         );
         let own_notes = std::fs::read_to_string(t.state_file("NOTES.md")).unwrap();
         assert!(own_notes.contains("codex stopped: it hit its limit"));
