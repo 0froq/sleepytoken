@@ -145,7 +145,8 @@ pub fn redact(text: &str) -> String {
     });
     // A long run of key-like characters is a token only with a digit in it:
     // `src/components/dashboard/RevenueChartWidget.tsx` and long kebab-case
-    // names are words, while keys, base64 and commit hashes carry digits.
+    // names are words, while keys, base64 and commit hashes carry digits. A path or
+    // slug with a number in it, like `pull/1234/files`, is kept too: see `path_or_slug`.
     static LONG: OnceLock<Option<Regex>> = OnceLock::new();
     let long = LONG.get_or_init(|| Regex::new(r"[A-Za-z0-9+/=_\-]{40,}").ok());
     // The password in a URL, `scheme://user:password@host`: the rest of the URL stays, so
@@ -213,7 +214,7 @@ pub fn redact(text: &str) -> String {
     if let Some(long) = long {
         out = long
             .replace_all(&out, |c: &regex::Captures| {
-                if c[0].bytes().any(|b| b.is_ascii_digit()) {
+                if c[0].bytes().any(|b| b.is_ascii_digit()) && !path_or_slug(&c[0]) {
                     "[redacted]".to_string()
                 } else {
                     c[0].to_string()
@@ -222,6 +223,21 @@ pub fn redact(text: &str) -> String {
             .into_owned();
     }
     out
+}
+
+/// A run made of path or slug pieces, like `acme/web-frontend-monorepo/pull/1234/files` or
+/// `_posts/2026-12-16-why-i-moved`: split on `/`, `-` and `_`, every piece is a number or a word,
+/// all lowercase, all capitals or capitalized. A key mixes case and digits inside its pieces,
+/// like `wJalrXUtnFEMI/K7MDENG`, and a hash mixes letters and digits, so they are not one.
+fn path_or_slug(run: &str) -> bool {
+    run.split(['/', '-', '_']).all(|piece| {
+        let mut rest = piece.chars();
+        let first_is_letter = rest.next().is_some_and(|c| c.is_ascii_alphabetic());
+        let rest = rest.as_str();
+        piece.bytes().all(|b| b.is_ascii_digit())
+            || (first_is_letter && rest.bytes().all(|b| b.is_ascii_lowercase()))
+            || piece.bytes().all(|b| b.is_ascii_uppercase())
+    })
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -561,12 +577,23 @@ mod tests {
             "split handle_incoming_webhook_delivery_and_retry_queue into two",
             "Add a risk-assessment-checklist page to the onboarding docs",
             "Book the desk-reservation-system demo with the office team",
+            // Path and slug pieces that are words or numbers: a pull request, a dated post.
+            "Review https://github.com/acme/web-frontend-monorepo/pull/1234/files before Friday",
+            "Publish _posts/2026-12-16-why-i-moved-my-blog-to-zola.md this weekend",
+            "Read docs/ADR/0042-Move-the-queue-to-postgres-from-redis.md first",
         ] {
             assert_eq!(redact(text), text);
         }
         for secret in [
             "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "3F2A9C1D8E7B6A5F4E3D2C1B0A9F8E7D6C5B4A39",
             "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            // Split on `/`, `-` and `_` like a path, but the pieces mix case and digits.
+            "9F86D081-884C7D65-9A2FEAA0-C55AD015-A3BF4F1B",
+            "kQ2v-rT9x_Lm4n-pW7z_Ab3c-Dk8e_Fg1h-Jk5m-Np6q",
+            "Zm9v/YmFy/QUJD/ZGVm/aGlq/a2xt/bW5v/cHFy/c3R1",
+            // A word piece next to `+` or `=` is base64, not a path.
+            "abcdefgh/1234/ijklmnop+qrstuvwx/5678/yzab==",
         ] {
             assert_eq!(redact(&format!("x {secret} y")), "x [redacted] y");
         }
