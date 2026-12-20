@@ -184,7 +184,10 @@ in several places, or recently, ranks higher; `sleepytoken ideas` shows the list
 Each task folder is its own local git repository, with one checkpoint commit per run, so
 `git log` shows how the night went. A fix to one of your repositories is made in a git worktree on a local branch
 (`sleepytoken/2026-12-08-<task>`) and never pushed. The report says how to keep it, continue it the
-next night (`sleepytoken pin "continue <folder>"`), or throw it away. Checkpoint commits use
+next night (`sleepytoken pin "continue <folder>"`), or throw it away. In a fix, `TASK.md`, `GRILL.md`,
+`SPEC.md`, `NOTES.md` and `DONE.md` are in the worktree's `.sleepytoken/` folder, apart from your own files. To keep
+that folder out of commits, the line `.sleepytoken/` is added to your repository's `.git/info/exclude`; delete the
+line when you have no fix worktree left. Checkpoint commits use
 `--no-verify`, so your repository's `pre-commit` and `commit-msg` hooks do not run on them and a
 failing check never loses work; run your hooks on the branch before you merge or push it.
 
