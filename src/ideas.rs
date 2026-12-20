@@ -169,30 +169,25 @@ pub fn redact(text: &str) -> String {
     // The `user:password` given to curl with `-u` or `--user`, with a space or `=`:
     // `curl -u admin:[redacted] http://...` keeps the user. Only in a curl command, so
     // `docker run -u 1000:1000` and `sort -u` stay, and only with a `:`, as `-u admin` alone
-    // has curl ask for the password.
+    // has curl ask for the password. The value is one shell word: unquoted, `"..."` with `\"`
+    // inside, `'...'`, or those side by side, like `admin:'two words'`; an unquoted `;` or `|`
+    // ends it. A command after `;`, `|`, `&&` or `||` is not curl's: see `command_start`.
     static CURL_USER: OnceLock<Option<Regex>> = OnceLock::new();
     let curl_user = CURL_USER.get_or_init(|| {
-        Regex::new(r#"(^|\s)(-u|--user)(\s+|=)("[^"\n]*"|'[^'\n]*'|[^\s"']+)"#).ok()
+        Regex::new(r#"(^|\s)(-u|--user)(\s+|=)((?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[^\s"';|]+)+)"#)
+            .ok()
     });
     if let Some(re) = curl_user {
         let before = out.clone();
         out = re
             .replace_all(&before, |c: &regex::Captures| {
                 let start = c.get(0).map_or(0, |m| m.start());
-                let value = &c[4];
-                let quote = value.strip_prefix(['"', '\'']).map_or("", |_| &value[..1]);
-                let inner = &value[quote.len()..value.len() - quote.len()];
-                // The command this flag belongs to: the text since the last `|`, `;` or line
-                // break. Not `&`, which a URL before the flag can hold.
-                let command = before[..start].rsplit(['|', ';', '\n']).next();
-                let in_curl = command.is_some_and(|cmd| {
-                    cmd.split(|ch: char| !ch.is_ascii_alphanumeric())
-                        .any(|word| word.eq_ignore_ascii_case("curl"))
-                });
-                match inner.split_once(':') {
-                    Some((user, password)) if in_curl && !password.is_empty() => {
-                        format!("{}{}{}{quote}{user}:[redacted]{quote}", &c[1], &c[2], &c[3])
-                    }
+                let command = &before[command_start(&before[..start])..start];
+                let in_curl = command
+                    .split(|ch: char| !ch.is_ascii_alphanumeric())
+                    .any(|word| word.eq_ignore_ascii_case("curl"));
+                match hide_curl_password(&c[4]) {
+                    Some(value) if in_curl => format!("{}{}{}{value}", &c[1], &c[2], &c[3]),
                     _ => c[0].to_string(),
                 }
             })
@@ -254,6 +249,71 @@ pub fn redact(text: &str) -> String {
             .into_owned();
     }
     out
+}
+
+/// Where the shell command at the end of `text` starts: after the last `;`, `|`, `||`, `&&` or
+/// line break outside quotes. A lone `&`, as in a URL's `?a=1&b=2`, does not end a command, and
+/// a quote with no closing quote on its line, like the one in `don't`, is not a quote.
+fn command_start(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut quote = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(b'"') if b == b'\\' => i += 1,
+            Some(q) if b == q => quote = None,
+            Some(_) if b == b'\n' => {
+                quote = None;
+                start = i + 1;
+            }
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\''
+                    if text[i + 1..]
+                        .find([b as char, '\n'])
+                        .is_some_and(|j| bytes[i + 1 + j] == b) =>
+                {
+                    quote = Some(b)
+                }
+                b';' | b'|' | b'\n' => start = i + 1,
+                b'&' if bytes.get(i + 1) == Some(&b'&') => {
+                    i += 1;
+                    start = i + 1;
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    start
+}
+
+/// The `user:password` shell word given to curl, with everything after the first `:` hidden
+/// and a quote that `:` was in closed again: `admin:[redacted]`, `"admin:[redacted]"`. `None`
+/// with no `:` or nothing after it, as curl then asks for the password.
+fn hide_curl_password(word: &str) -> Option<String> {
+    let bytes = word.as_bytes();
+    let mut quote = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(b'"') if b == b'\\' => i += 1,
+            Some(q) if b == q => quote = None,
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            _ if b == b':' => {
+                let close = quote.map_or(String::new(), |q| char::from(q).to_string());
+                let rest = &word[i + 1..];
+                return (!rest.is_empty() && rest != close)
+                    .then(|| format!("{}[redacted]{close}", &word[..=i]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -612,6 +672,29 @@ mod tests {
                 r#"curl.exe -u "admin:hunter2" https://api.example.com/"#,
                 r#"curl.exe -u "admin:[redacted]" https://api.example.com/"#,
             ),
+            // An escaped quote inside double quotes is part of the password.
+            (
+                r#"curl -u "admin:pa\"ss" https://x/"#,
+                r#"curl -u "admin:[redacted]" https://x/"#,
+            ),
+            (
+                r#"curl --user="admin:pa\"ss" https://x/"#,
+                r#"curl --user="admin:[redacted]" https://x/"#,
+            ),
+            // One shell word made of unquoted and quoted parts: all of it after the `:` goes.
+            (
+                "curl -u admin:'two words' https://x/",
+                "curl -u admin:[redacted] https://x/",
+            ),
+            // A separator after the password stays, and one inside quotes does not end curl.
+            (
+                "curl -u admin:pw; echo ready",
+                "curl -u admin:[redacted]; echo ready",
+            ),
+            (
+                "curl -d 'a;b|c' -u admin:pw https://x/",
+                "curl -d 'a;b|c' -u admin:[redacted] https://x/",
+            ),
         ] {
             assert_eq!(redact(text), want, "{text}");
         }
@@ -620,6 +703,10 @@ mod tests {
             "Dedupe the list with sort -u file before the import",
             "Run docker run -u 1000:1000 alpine to check the owner",
             "curl https://example.com/ | sort -u a:b",
+            // `&&` and `||` end the curl command too.
+            "curl https://example.com/ && docker run -u 1000:1000 alpine",
+            "curl https://example.com/ || docker run -u 1000:1000 alpine",
+            "Don't curl https://example.com/ && docker run -u 1000:1000 alpine",
         ] {
             assert_eq!(redact(text), text);
         }
