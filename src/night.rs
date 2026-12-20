@@ -1271,6 +1271,8 @@ mod tests {
             reserve_percent: Some(20.0),
             daily_requests: None,
             path: None,
+            like: None,
+            env: Vec::new(),
         };
         let high = Usage {
             left_percent: Some(45.0),

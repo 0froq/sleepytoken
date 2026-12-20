@@ -356,6 +356,7 @@ fn format_show_with(
     }
     cfg.check_retry_minutes()?;
     cfg.check_reserves()?;
+    cfg.check_agents()?;
 
     let path = default_config_path(explicit);
     let state = if path.is_file() {
@@ -391,10 +392,8 @@ fn format_show_with(
         // `agents::all` leaves out disabled agents, so check the config first: a picker
         // turned off is disabled, not unknown. A table that is neither a built-in nor
         // has a command names no agent at all, even when it says `enabled = false`.
-        let over = cfg.agents.get(picker);
-        let disabled = over.is_some_and(|o| o.enabled == Some(false))
-            && (agents::is_builtin(picker)
-                || over.is_some_and(|o| o.command.as_ref().is_some_and(|cmd| !cmd.is_empty())));
+        let disabled = agents::is_disabled(cfg, picker)
+            && agents::with_disabled(cfg).iter().any(|a| &a.name == picker);
         let note = if disabled {
             format!(" {}", ui::amber("(disabled, not used)"))
         } else {
@@ -431,11 +430,7 @@ fn format_show_with(
     // separately: they are real agents, not unknown sources (#316). A table that is
     // neither a built-in agent nor has a command is not an agent at all.
     let disabled_agent = |name: &str| {
-        cfg.agents.get(name).is_some_and(|over| {
-            over.enabled == Some(false)
-                && (agents::is_builtin(name)
-                    || over.command.as_ref().is_some_and(|cmd| !cmd.is_empty()))
-        })
+        agents::is_disabled(cfg, name) && agents::with_disabled(cfg).iter().any(|a| a.name == name)
     };
     let marked = |names: &[String]| {
         names
@@ -559,6 +554,12 @@ fn format_show_with(
                 Some([]) | None => {}
                 Some(sessions) => notes.push(format!("sessions: {}", found(sessions))),
             }
+            if let Some(like) = &over.like {
+                notes.push(format!("like {like}"));
+            }
+            if let Some(dir) = &over.config_dir {
+                notes.push(format!("config_dir {dir}"));
+            }
             let mut invalid_patterns = Vec::new();
             let mut empty_pattern = false;
             if let Some(patterns) = &over.limit_patterns
@@ -576,8 +577,10 @@ fn format_show_with(
             }
             // `agents::all` drops a table that is neither a built-in agent nor has a command, so
             // say so instead of showing it as applied (#134).
-            let ignored =
-                !agents::is_builtin(name) && over.command.as_ref().is_none_or(|cmd| cmd.is_empty());
+            let ignored = !agents::is_builtin(name)
+                && over.like.is_none()
+                && over.config_dir.is_none()
+                && over.command.as_ref().is_none_or(|cmd| cmd.is_empty());
             // A reserve needs a percent left, which only Codex, `agy` and Gemini with
             // `daily_requests` report (#317): say so instead of showing it as set. A disabled
             // or unknown agent already says why it does nothing, so it gets no second note.
@@ -596,6 +599,18 @@ fn format_show_with(
                 shown.push(ui::amber(&format!(
                     "(not used: {name} reports no percent left)"
                 )));
+            }
+            if let Some(dir) = agents::missing_config_dir(name, over) {
+                shown.push(ui::amber(&format!(
+                    "(config_dir not found: {dir}; the agent has no login or sessions there yet)"
+                )));
+            }
+            if over.like.is_some()
+                && command_not_found.is_none()
+                && let Some(a) = agents.iter().find(|a| &a.name == name)
+                && a.path.is_none()
+            {
+                command_not_found = a.command.first().cloned();
             }
             if let Some(bin) = command_not_found {
                 shown.push(ui::amber(&format!("({bin} not found)")));
@@ -1320,5 +1335,20 @@ limit_patterns = ["", "out of tokens"]
         let missing_s = tmp.path().join("missing").to_string_lossy().into_owned();
         let kept = existing_note_dirs(&[notes_s.as_str(), alias_s.as_str(), missing_s.as_str()]);
         assert_eq!(kept, vec![notes_s]);
+    }
+
+    #[test]
+    fn a_disabled_account_is_a_known_agent_not_an_unknown_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg: Config = toml::from_str(&format!(
+            "picker = \"work\"\n[sources]\nskip = [\"work\"]\n\
+             [agents.work]\nlike = \"claude\"\nconfig_dir = '{}'\nenabled = false\n",
+            tmp.path().display()
+        ))
+        .unwrap();
+        let shown = show(&cfg, None).unwrap();
+        assert!(shown.contains("(disabled, not used)"), "{shown}");
+        assert!(shown.contains("(agent disabled)"), "{shown}");
+        assert!(!shown.contains("unknown"), "{shown}");
     }
 }

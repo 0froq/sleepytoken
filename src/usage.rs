@@ -575,6 +575,8 @@ mod tests {
         let mut agent = Agent {
             name: "codex".into(),
             path: None,
+            like: None,
+            env: Vec::new(),
             command: vec![],
             usage: UsageKind::Codex,
             limit_patterns: vec![],
@@ -607,6 +609,8 @@ mod tests {
         let agent = Agent {
             name: "codex".into(),
             path: None,
+            like: None,
+            env: Vec::new(),
             command: vec![],
             usage: UsageKind::Codex,
             limit_patterns: vec![],
@@ -634,6 +638,8 @@ mod tests {
         let agent = Agent {
             name: "codex".into(),
             path: None,
+            like: None,
+            env: Vec::new(),
             command: vec![],
             usage: UsageKind::Codex,
             limit_patterns: vec![],
@@ -1055,6 +1061,8 @@ mod tests {
             reserve_percent: None,
             daily_requests: daily,
             path: None,
+            like: None,
+            env: Vec::new(),
         }
     }
 
@@ -1144,5 +1152,51 @@ not json
         let usage = gemini(&gemini_agent(dir.path(), Some(100)));
         assert!(usage.left_percent.is_none());
         assert!(usage.note.unwrap().contains("could not read"));
+    }
+
+    #[test]
+    fn two_accounts_of_one_agent_read_their_own_limits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a_dir, b_dir) = (tmp.path().join("a"), tmp.path().join("b"));
+        std::fs::create_dir_all(a_dir.join("projects/p")).unwrap();
+        std::fs::create_dir_all(b_dir.join("projects/p")).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 12, 9, 14, 30, 0).unwrap();
+        let at = Local
+            .with_ymd_and_hms(2026, 12, 9, 14, 0, 0)
+            .unwrap()
+            .to_rfc3339();
+        // Only account `a` ran out.
+        std::fs::write(
+            a_dir.join("projects/p/s.jsonl"),
+            format!(
+                "{{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"timestamp\":\"{at}\",\"message\":{{\"content\":\"You've hit your limit · resets 5pm\"}}}}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(b_dir.join("projects/p/s.jsonl"), "{\"type\":\"user\"}\n").unwrap();
+        let cfg: crate::config::Config = toml::from_str(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}'\n",
+            a_dir.display(),
+            b_dir.display()
+        ))
+        .unwrap();
+        let agents = crate::agents::all(&cfg);
+        let find = |n: &str| agents.iter().find(|a| a.name == n).unwrap();
+        let (a, b) = (find("a"), find("b"));
+        let seen = |agent: &Agent| newest_files(agent, 6, 7);
+        assert_eq!(seen(a), [a_dir.join("projects/p/s.jsonl")]);
+        assert_eq!(seen(b), [b_dir.join("projects/p/s.jsonl")]);
+        let matcher = |agent: &Agent| limits::Matcher::new(&agent.limit_patterns);
+        let blocked_a = claude_files(&seen(a), &matcher(a), now);
+        let blocked_b = claude_files(&seen(b), &matcher(b), now);
+        assert_eq!(
+            blocked_a.blocked_until,
+            Some(Local.with_ymd_and_hms(2026, 12, 9, 17, 0, 0).unwrap())
+        );
+        assert_eq!(blocked_b.blocked_until, None);
+        // And a night keeps one state per agent name, so the two never share a limit.
+        assert_ne!(a.name, b.name);
+        assert_ne!(a.env, b.env);
     }
 }

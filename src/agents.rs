@@ -29,6 +29,11 @@ pub struct Agent {
     pub reserve_percent: Option<f64>,
     pub daily_requests: Option<u64>,
     pub path: Option<PathBuf>,
+    /// The built-in agent this one is made from with `like` in the config, so it runs the same
+    /// command, with the same safety list, and reads usage the same way.
+    pub like: Option<String>,
+    /// Variables set for the agent's process, like `CLAUDE_CONFIG_DIR` for a second account.
+    pub env: Vec<(String, String)>,
 }
 
 struct Builtin {
@@ -292,28 +297,23 @@ pub fn is_disabled(cfg: &Config, name: &str) -> bool {
 
 /// Every known agent, including the ones turned off in the config, for `status` to list.
 pub fn with_disabled(cfg: &Config) -> Vec<Agent> {
-    let mut out: Vec<Agent> = BUILTINS
-        .iter()
-        .map(|b| Agent {
-            name: b.name.into(),
-            command: b.command.iter().map(|s| s.to_string()).collect(),
-            limit_patterns: b.limits.iter().map(|s| s.to_string()).collect(),
-            sessions: b
-                .sessions
-                .iter()
-                .map(|(dir, exts, contains)| SessionDir {
-                    dir: moved_home(dir, |key| std::env::var(key).ok()),
-                    exts: exts.iter().map(|s| s.to_string()).collect(),
-                    contains: contains.map(str::to_string),
-                })
-                .collect(),
-            usage: b.usage,
-            reserve_percent: None,
-            daily_requests: None,
-            path: None,
-        })
-        .collect();
+    let mut out: Vec<Agent> = BUILTINS.iter().map(|b| make(b, b.name, None)).collect();
     for (name, over) in &cfg.agents {
+        // An entry with a bad `like` or `config_dir` is left out, not half applied: `run` and
+        // `config` say what is wrong with it.
+        if over.like.is_some() || over.config_dir.is_some() {
+            let Ok(home) = home_of(name, over) else {
+                continue;
+            };
+            let Some(builtin) = BUILTINS.iter().find(|b| b.name == home.base) else {
+                continue;
+            };
+            let agent = make(builtin, name, Some(&home));
+            match out.iter_mut().find(|a| &a.name == name) {
+                Some(slot) => *slot = agent,
+                None => out.push(agent),
+            }
+        }
         match out.iter_mut().find(|a| &a.name == name) {
             Some(agent) => apply(agent, over),
             None => {
@@ -326,6 +326,8 @@ pub fn with_disabled(cfg: &Config) -> Vec<Agent> {
                     reserve_percent: None,
                     daily_requests: None,
                     path: None,
+                    like: None,
+                    env: Vec::new(),
                 };
                 apply(&mut agent, over);
                 if !agent.command.is_empty() {
@@ -338,6 +340,252 @@ pub fn with_disabled(cfg: &Config) -> Vec<Agent> {
         agent.path = agent.command.first().and_then(|bin| command_path(bin));
     }
     out
+}
+
+/// An agent made from a built-in one, with the home folder of an account: the command, limit
+/// patterns and usage reading are the built-in ones, and the session folders and the process
+/// environment follow `home`.
+fn make(b: &Builtin, name: &str, home: Option<&Home>) -> Agent {
+    Agent {
+        name: name.into(),
+        command: b.command.iter().map(|s| s.to_string()).collect(),
+        limit_patterns: b.limits.iter().map(|s| s.to_string()).collect(),
+        sessions: b
+            .sessions
+            .iter()
+            .map(|(dir, exts, contains)| SessionDir {
+                dir: match home {
+                    Some(h) => match dir.strip_prefix(h.default) {
+                        Some(rest) => format!("{}{rest}", trim_separators(&h.dir)),
+                        None => dir.to_string(),
+                    },
+                    None => moved_home(dir, |key| std::env::var(key).ok()),
+                },
+                exts: exts.iter().map(|s| s.to_string()).collect(),
+                contains: contains.map(str::to_string),
+            })
+            .collect(),
+        usage: b.usage,
+        reserve_percent: None,
+        daily_requests: None,
+        path: None,
+        like: home.map(|h| h.base.to_string()),
+        env: home
+            .map(|h| vec![(h.var.to_string(), h.dir.clone())])
+            .unwrap_or_default(),
+    }
+}
+
+/// The account home of an agent: which built-in agent it is, the variable that moves that
+/// agent's files, and the folder (`~` expanded).
+struct Home {
+    base: &'static str,
+    var: &'static str,
+    /// Where the built-in agent keeps its files when it is not moved, like `~/.claude`.
+    default: &'static str,
+    dir: String,
+}
+
+/// `dir` without the `/` that ends it (and `\\` on Windows). A `\\` on Unix is part of a name.
+fn trim_separators(dir: &str) -> &str {
+    if cfg!(windows) {
+        dir.trim_end_matches(['/', '\\'])
+    } else {
+        dir.trim_end_matches('/')
+    }
+}
+
+/// The variable that moves the files of a built-in agent, if sleepytoken can set one.
+fn home_var(base: &str) -> Option<&'static str> {
+    match base {
+        "claude" => Some("CLAUDE_CONFIG_DIR"),
+        "codex" => Some("CODEX_HOME"),
+        _ => None,
+    }
+}
+
+/// What `like` and `config_dir` of `[agents.<name>]` make, or what is wrong with them.
+fn home_of(name: &str, over: &AgentOverride) -> Result<Home, String> {
+    let known = || {
+        BUILTINS
+            .iter()
+            .map(|b| b.name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let like = match over.like.as_deref() {
+        Some(like) => like.trim(),
+        // A built-in agent can move its own home: `[agents.claude] config_dir = "..."`.
+        None if is_builtin(name) => name,
+        None => {
+            return Err("config_dir needs `like = \"claude\"` or `like = \"codex\"`, the built-in agent it is another account of".into());
+        }
+    };
+    let Some(builtin) = BUILTINS.iter().find(|b| b.name == like) else {
+        return Err(format!(
+            "like = \"{like}\" is not a built-in agent (built-in: {})",
+            known()
+        ));
+    };
+    if is_builtin(name) && name != builtin.name {
+        return Err(format!(
+            "{name} is a built-in agent, so like can only name {name} itself: use another name for the second account"
+        ));
+    }
+    let Some(var) = home_var(builtin.name) else {
+        return Err(format!(
+            "like = \"{like}\" cannot be used: sleepytoken knows no home folder variable for {like} (only claude with CLAUDE_CONFIG_DIR and codex with CODEX_HOME)"
+        ));
+    };
+    let Some(dir) = over.config_dir.as_deref() else {
+        return Err(format!(
+            "like = \"{like}\" needs config_dir, the folder of the other account, or it would share the files of {like}"
+        ));
+    };
+    if dir.trim().is_empty() {
+        return Err("config_dir must name a folder, like \"~/.claude-work\"".into());
+    }
+    if dir.contains('\0') {
+        return Err("config_dir cannot contain a NUL character".into());
+    }
+    // As written: a folder name can end in a space or a backslash.
+    let path = util::expand(dir);
+    if !path.is_absolute() {
+        return Err(format!(
+            "config_dir must be an absolute folder or start with ~/ (got \"{dir}\"): the agent runs in the task folder"
+        ));
+    }
+    if over.like.is_some() {
+        if over.command.as_ref().is_some_and(|cmd| !cmd.is_empty()) {
+            return Err(format!(
+                "command cannot be used with like: the built-in {like} command, with its disallowed tools, is kept. Remove command, or remove like to write the whole command yourself"
+            ));
+        }
+        if over.sessions.as_ref().is_some_and(|s| !s.is_empty()) {
+            return Err("sessions cannot be used with like: they are read from config_dir".into());
+        }
+    }
+    Ok(Home {
+        base: builtin.name,
+        var,
+        default: if builtin.name == "claude" {
+            "~/.claude"
+        } else {
+            "~/.codex"
+        },
+        dir: path.to_string_lossy().into_owned(),
+    })
+}
+
+/// Folders compared as paths: the same place written two ways (a trailing `/`, `.` and `..`
+/// parts, a symlink, `\\` for `/` or capitals on Windows) is one folder. A folder that is not there
+/// yet is compared by its nearest folder that is, resolved, and the rest as written.
+fn same_folder_key(dir: &str) -> String {
+    let path = Path::new(dir);
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| {
+        let mut rest = Vec::new();
+        let mut lexical = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::ParentDir if lexical.file_name().is_some() => {
+                    lexical.pop();
+                }
+                other => lexical.push(other),
+            }
+        }
+        let mut head = lexical.clone();
+        let mut found = None;
+        while let Some(name) = head.file_name().map(|n| n.to_owned()) {
+            head.pop();
+            rest.push(name);
+            if let Ok(real) = std::fs::canonicalize(&head) {
+                found = Some(real);
+                break;
+            }
+        }
+        match found {
+            Some(mut real) => {
+                real.extend(rest.iter().rev());
+                real
+            }
+            None => lexical,
+        }
+    });
+    let key = resolved.to_string_lossy().into_owned();
+    // `\\` separates folders only on Windows: elsewhere it is part of a name.
+    let key = if cfg!(windows) {
+        key.replace('\\', "/").to_lowercase()
+    } else {
+        key
+    };
+    key.trim_end_matches('/').to_string()
+}
+
+/// What is wrong with the account settings (`like`, `config_dir`) of the enabled agents in the
+/// config, as `(agent, message)`. An agent with a message here is left out of the night.
+/// `env` reads the variables that move the files of the built-in agents.
+pub fn account_problems(
+    cfg: &Config,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut problems = Vec::new();
+    // Where each agent keeps its files: the account folders, then the built-in agents
+    // that were not moved. Two agents on one folder share its usage and its limit state.
+    let mut homes: Vec<(String, &'static str, String)> = Vec::new();
+    for (name, over) in &cfg.agents {
+        if (over.like.is_none() && over.config_dir.is_none()) || over.enabled == Some(false) {
+            continue;
+        }
+        match home_of(name, over) {
+            Ok(h) if Path::new(&h.dir).exists() && !Path::new(&h.dir).is_dir() => problems.push((
+                name.clone(),
+                format!("config_dir {} is a file, not a folder", h.dir),
+            )),
+            Ok(h) => homes.push((name.clone(), h.base, h.dir)),
+            Err(msg) => problems.push((name.clone(), msg)),
+        }
+    }
+    let mut seen: Vec<(String, &'static str, String)> = Vec::new();
+    for base in ["claude", "codex"] {
+        let moved = homes.iter().any(|(name, b, _)| *b == base && name == base);
+        if is_disabled(cfg, base) || moved {
+            continue;
+        }
+        let Some(var) = home_var(base) else { continue };
+        let default = match env(var).filter(|v| !v.trim().is_empty()) {
+            Some(dir) => util::expand(&dir),
+            None => util::expand(&format!("~/.{base}")),
+        };
+        seen.push((
+            base.to_string(),
+            base,
+            default.to_string_lossy().into_owned(),
+        ));
+    }
+    for (name, base, dir) in homes {
+        let key = same_folder_key(&dir);
+        if let Some((other, _, _)) = seen
+            .iter()
+            .find(|(_, b, d)| *b == base && same_folder_key(d) == key)
+        {
+            problems.push((
+                name,
+                format!(
+                    "config_dir {dir} is the folder {other} uses too: two accounts on one folder share their usage and limits"
+                ),
+            ));
+        } else {
+            seen.push((name, base, dir));
+        }
+    }
+    problems
+}
+
+/// The folder of an account that is not there yet, for `config` to say so. The agent still runs,
+/// since it can be signed in later, but it would find no sessions and no login.
+pub fn missing_config_dir(name: &str, over: &AgentOverride) -> Option<String> {
+    let home = home_of(name, over).ok()?;
+    (!Path::new(&home.dir).is_dir()).then_some(home.dir)
 }
 
 /// Where the first word of an agent's command is. `~/` is expanded first, as it is everywhere
@@ -437,16 +685,14 @@ impl Agent {
     /// its owner knows what it allows.
     pub fn picking(&self) -> Agent {
         let mut agent = self.clone();
-        let own = BUILTINS
-            .iter()
-            .find(|b| b.name == self.name)
-            .is_some_and(|b| {
-                b.command
-                    .iter()
-                    .copied()
-                    .eq(self.command.iter().map(String::as_str))
-            });
-        if own && let Some((_, cmd)) = PICKERS.iter().find(|(name, _)| *name == self.name) {
+        let base = self.like.as_deref().unwrap_or(&self.name);
+        let own = BUILTINS.iter().find(|b| b.name == base).is_some_and(|b| {
+            b.command
+                .iter()
+                .copied()
+                .eq(self.command.iter().map(String::as_str))
+        });
+        if own && let Some((_, cmd)) = PICKERS.iter().find(|(name, _)| *name == base) {
             agent.command = cmd.iter().map(|s| s.to_string()).collect();
         }
         agent
@@ -739,5 +985,478 @@ command = ["/bin/echo"]
             moved_home("~/.local/share/goose/sessions", |_| Some("".into())),
             "~/.local/share/goose/sessions"
         );
+    }
+
+    fn cfg_from(text: &str) -> Config {
+        toml::from_str(text).unwrap()
+    }
+
+    /// A config with `entries` under `[agents.<name>]`, with folders written as literal TOML
+    /// strings so Windows paths keep their backslashes.
+    fn account(name: &str, body: &str) -> Config {
+        cfg_from(&format!("[agents.{name}]\n{body}\n"))
+    }
+
+    fn find(agents: &[Agent], name: &str) -> Agent {
+        agents.iter().find(|a| a.name == name).unwrap().clone()
+    }
+
+    fn problem(cfg: &Config) -> String {
+        account_problems(cfg, |_| None)
+            .into_iter()
+            .map(|(n, m)| format!("{n}: {m}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_like_agent_keeps_the_builtin_command_limits_and_usage_reader() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("claude-work");
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{}'", dir.display()),
+        );
+        assert_eq!(problem(&cfg), "");
+        let all = all(&cfg);
+        let base = find(&all, "claude");
+        let work = find(&all, "claude-work");
+        // The whole command, including the safety list, is the built-in one.
+        assert_eq!(work.command, base.command);
+        assert!(work.command.contains(&"--disallowedTools".to_string()));
+        assert!(work.command.contains(&"Bash(git push:*)".to_string()));
+        assert_eq!(work.limit_patterns, base.limit_patterns);
+        assert!(!work.limit_patterns.is_empty());
+        assert_eq!(work.usage, UsageKind::Claude);
+        assert_eq!(work.like.as_deref(), Some("claude"));
+        let dir = dir.to_string_lossy().into_owned();
+        assert_eq!(work.env, [("CLAUDE_CONFIG_DIR".to_string(), dir.clone())]);
+        assert_eq!(work.sessions.len(), 1);
+        assert_eq!(work.sessions[0].dir, format!("{dir}/projects"));
+        assert_eq!(work.sessions[0].exts, ["jsonl"]);
+        // The built-in agent next to it is not moved.
+        assert!(base.env.is_empty());
+        assert_eq!(base.like, None);
+    }
+
+    #[test]
+    fn a_like_codex_agent_sets_codex_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("codex-b").to_string_lossy().into_owned();
+        let cfg = account(
+            "codex-b",
+            &format!("like = \"codex\"\nconfig_dir = '{dir}'\nreserve_percent = 30"),
+        );
+        let all = all(&cfg);
+        let b = find(&all, "codex-b");
+        assert_eq!(b.command, find(&all, "codex").command);
+        assert_eq!(b.usage, UsageKind::Codex);
+        assert_eq!(b.env, [("CODEX_HOME".to_string(), dir.clone())]);
+        assert_eq!(b.sessions[0].dir, format!("{dir}/sessions"));
+        assert_eq!(b.sessions[0].exts, ["jsonl", "zst"]);
+        // The other settings of the entry still apply.
+        assert_eq!(b.reserve_percent, Some(30.0));
+    }
+
+    #[test]
+    fn a_like_agent_adds_its_own_limit_patterns_to_the_builtin_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = account(
+            "claude-work",
+            &format!(
+                "like = \"claude\"\nconfig_dir = '{}'\nlimit_patterns = [\"out of juice\"]",
+                tmp.path().display()
+            ),
+        );
+        let all = all(&cfg);
+        let work = find(&all, "claude-work");
+        let mut expected = find(&all, "claude").limit_patterns;
+        expected.push("out of juice".into());
+        assert_eq!(work.limit_patterns, expected);
+    }
+
+    #[test]
+    fn config_dir_starts_with_a_tilde_like_every_other_folder() {
+        let cfg = account(
+            "claude-work",
+            "like = \"claude\"\nconfig_dir = \"~/.claude-work\"",
+        );
+        assert_eq!(problem(&cfg), "");
+        let all = all(&cfg);
+        let work = find(&all, "claude-work");
+        let expected = util::expand("~/.claude-work")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(work.env[0].1, expected);
+        assert!(!expected.starts_with('~'));
+        assert!(work.sessions[0].dir.starts_with(&expected));
+    }
+
+    #[test]
+    fn an_account_cannot_replace_the_builtin_command() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = account(
+            "claude-work",
+            &format!(
+                "like = \"claude\"\nconfig_dir = '{}'\ncommand = [\"claude\", \"-p\", \"{{prompt}}\"]",
+                tmp.path().display()
+            ),
+        );
+        let msg = problem(&cfg);
+        assert!(
+            msg.contains("command cannot be used with like") && msg.contains("disallowed tools"),
+            "{msg}"
+        );
+        // The entry is not run with the command it names, nor with the built-in one.
+        assert!(!all(&cfg).iter().any(|a| a.name == "claude-work"));
+        let err = cfg.check_agents().unwrap_err().to_string();
+        assert!(err.starts_with("[agents.claude-work] command cannot be used with like"));
+        // An empty command names nothing, as for a built-in agent.
+        let cfg = account(
+            "claude-work",
+            &format!(
+                "like = \"claude\"\nconfig_dir = '{}'\ncommand = []",
+                tmp.path().display()
+            ),
+        );
+        assert_eq!(problem(&cfg), "");
+        assert!(
+            find(&all(&cfg), "claude-work")
+                .command
+                .contains(&"--disallowedTools".to_string())
+        );
+    }
+
+    #[test]
+    fn an_account_reads_sessions_from_its_config_dir_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = account(
+            "claude-work",
+            &format!(
+                "like = \"claude\"\nconfig_dir = '{}'\nsessions = [\"/elsewhere\"]",
+                tmp.path().display()
+            ),
+        );
+        assert!(problem(&cfg).contains("sessions cannot be used with like"));
+        let cfg = account(
+            "claude-work",
+            &format!(
+                "like = \"claude\"\nconfig_dir = '{}'\nsessions = []",
+                tmp.path().display()
+            ),
+        );
+        assert_eq!(problem(&cfg), "");
+    }
+
+    #[test]
+    fn an_unknown_like_is_named_with_the_known_agents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = account(
+            "work",
+            &format!("like = \"clod\"\nconfig_dir = '{}'", tmp.path().display()),
+        );
+        let msg = problem(&cfg);
+        assert!(
+            msg.contains("like = \"clod\" is not a built-in agent")
+                && msg.contains("claude, codex"),
+            "{msg}"
+        );
+        assert!(!all(&cfg).iter().any(|a| a.name == "work"));
+    }
+
+    #[test]
+    fn like_needs_an_agent_with_a_home_variable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = account(
+            "gemini-b",
+            &format!("like = \"gemini\"\nconfig_dir = '{}'", tmp.path().display()),
+        );
+        let msg = problem(&cfg);
+        assert!(
+            msg.contains("no home folder variable for gemini")
+                && msg.contains("CLAUDE_CONFIG_DIR")
+                && msg.contains("CODEX_HOME"),
+            "{msg}"
+        );
+        assert!(!all(&cfg).iter().any(|a| a.name == "gemini-b"));
+    }
+
+    #[test]
+    fn like_needs_a_config_dir_and_config_dir_needs_like() {
+        let msg = problem(&account("claude-work", "like = \"claude\""));
+        assert!(msg.contains("needs config_dir"), "{msg}");
+        let msg = problem(&account("mine", "config_dir = \"~/.mine\""));
+        assert!(msg.contains("config_dir needs `like"), "{msg}");
+        // Not even with a command of its own.
+        let msg = problem(&account(
+            "mine",
+            "config_dir = \"~/.mine\"\ncommand = [\"mine\"]",
+        ));
+        assert!(msg.contains("config_dir needs `like"), "{msg}");
+        let msg = problem(&account(
+            "claude-work",
+            "like = \"claude\"\nconfig_dir = \"  \"",
+        ));
+        assert!(msg.contains("config_dir must name a folder"), "{msg}");
+        let msg = problem(&account(
+            "claude-work",
+            "like = \"claude\"\nconfig_dir = \"relative/dir\"",
+        ));
+        assert!(msg.contains("must be an absolute folder"), "{msg}");
+        // A built-in name cannot be another built-in agent.
+        let msg = problem(&account(
+            "codex",
+            "like = \"claude\"\nconfig_dir = \"~/.claude-b\"",
+        ));
+        assert!(msg.contains("codex is a built-in agent"), "{msg}");
+    }
+
+    #[test]
+    fn a_builtin_agent_can_move_its_own_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let cfg = account("claude", &format!("config_dir = '{dir}'"));
+        assert_eq!(problem(&cfg), "");
+        let all = all(&cfg);
+        let claude = find(&all, "claude");
+        assert_eq!(claude.env, [("CLAUDE_CONFIG_DIR".to_string(), dir.clone())]);
+        assert_eq!(claude.sessions[0].dir, format!("{dir}/projects"));
+        assert_eq!(all.iter().filter(|a| a.name == "claude").count(), 1);
+    }
+
+    #[test]
+    fn two_agents_on_one_folder_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{dir}'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{dir}/'\n"
+        ));
+        let msg = problem(&cfg);
+        assert!(
+            msg.starts_with("b: config_dir") && msg.contains("folder a uses too"),
+            "{msg}"
+        );
+        assert!(cfg.check_agents().is_err());
+        // Different agents may share a folder name: their files do not mix.
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{dir}'\n\
+             [agents.b]\nlike = \"codex\"\nconfig_dir = '{dir}'\n"
+        ));
+        assert_eq!(problem(&cfg), "");
+    }
+
+    #[test]
+    fn an_account_cannot_share_the_folder_of_the_builtin_agent() {
+        let env = |_: &str| None;
+        let cfg = account(
+            "claude-work",
+            "like = \"claude\"\nconfig_dir = \"~/.claude\"",
+        );
+        let msg: Vec<_> = account_problems(&cfg, env);
+        assert_eq!(msg.len(), 1);
+        assert!(msg[0].1.contains("folder claude uses too"), "{msg:?}");
+        // The folder `claude` really uses counts, so a moved `CLAUDE_CONFIG_DIR` is seen.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{dir}'"),
+        );
+        assert!(account_problems(&cfg, env).is_empty());
+        let moved = |key: &str| (key == "CLAUDE_CONFIG_DIR").then(|| format!("{dir}/"));
+        assert_eq!(account_problems(&cfg, moved).len(), 1);
+        // With the built-in agent off, its folder is free.
+        let cfg = cfg_from(
+            "[agents.claude]\nenabled = false\n\
+             [agents.claude-work]\nlike = \"claude\"\nconfig_dir = \"~/.claude\"\n",
+        );
+        assert!(account_problems(&cfg, env).is_empty());
+    }
+
+    #[test]
+    fn the_picker_of_an_account_is_the_restricted_one_with_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{}'", tmp.path().display()),
+        );
+        let all = all(&cfg);
+        let picker = find(&all, "claude-work").picking();
+        let cmd = picker.argv("pick");
+        assert!(cmd.contains(&"default".to_string()), "{cmd:?}");
+        assert!(cmd.contains(&"NotebookEdit".to_string()), "{cmd:?}");
+        assert_eq!(picker.env, find(&all, "claude-work").env);
+    }
+
+    #[test]
+    fn a_missing_config_dir_is_found_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let there = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{}'", tmp.path().display()),
+        );
+        let over = &there.agents["claude-work"];
+        assert_eq!(missing_config_dir("claude-work", over), None);
+        let gone = tmp.path().join("nope");
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{}'", gone.display()),
+        );
+        let over = &cfg.agents["claude-work"];
+        assert_eq!(
+            missing_config_dir("claude-work", over),
+            Some(gone.to_string_lossy().into_owned())
+        );
+        // The agent is still known: the folder can be made by signing in.
+        assert!(all(&cfg).iter().any(|a| a.name == "claude-work"));
+        // A broken entry has no folder to name.
+        let bad = account("claude-work", "like = \"gemini\"\nconfig_dir = \"/x\"");
+        assert_eq!(
+            missing_config_dir("claude-work", &bad.agents["claude-work"]),
+            None
+        );
+    }
+
+    #[test]
+    fn configs_without_accounts_are_unchanged() {
+        for cfg in [
+            Config::default(),
+            cfg_from("[agents.claude]\nreserve_percent = 10\n"),
+            cfg_from("[agents.mine]\ncommand = [\"mine\", \"{prompt}\"]\n"),
+            cfg_from("[agents.nope]\nenabled = false\n"),
+        ] {
+            assert!(account_problems(&cfg, |_| None).is_empty());
+            assert!(cfg.check_agents().is_ok());
+            let all = with_disabled(&cfg);
+            assert!(all.iter().all(|a| a.like.is_none() && a.env.is_empty()));
+        }
+        assert_eq!(with_disabled(&Config::default()).len(), BUILTINS.len());
+    }
+
+    #[test]
+    fn the_same_folder_written_two_ways_is_one_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        let spellings = [
+            format!("{dir}{sep}."),
+            format!("{dir}{sep}sub{sep}.."),
+            format!("{dir}{sep}"),
+        ];
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        for other in spellings {
+            let cfg = cfg_from(&format!(
+                "[agents.a]\nlike = \"claude\"\nconfig_dir = '{dir}'\n\
+                 [agents.b]\nlike = \"claude\"\nconfig_dir = '{other}'\n"
+            ));
+            assert!(problem(&cfg).contains("folder a uses too"), "{other}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_folder_is_that_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}'\n",
+            real.display(),
+            link.display()
+        ));
+        assert!(problem(&cfg).contains("folder a uses too"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_unix_folder_name_is_part_of_the_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_string_lossy().into_owned();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{base}/x\\y'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{base}/x/y'\n"
+        ));
+        assert_eq!(problem(&cfg), "");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_yet_is_compared_without_its_dot_dot_parts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().into_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{dir}{sep}new'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{dir}{sep}x{sep}..{sep}new'\n"
+        ));
+        assert!(problem(&cfg).contains("folder a uses too"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_parent_is_that_parent_for_a_folder_not_there_yet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}/new'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}/new'\n",
+            real.display(),
+            link.display()
+        ));
+        assert!(problem(&cfg).contains("folder a uses too"));
+        let cfg = cfg_from(&format!(
+            "[agents.a]\nlike = \"claude\"\nconfig_dir = '{}/one'\n\
+             [agents.b]\nlike = \"claude\"\nconfig_dir = '{}/two'\n",
+            real.display(),
+            link.display()
+        ));
+        assert_eq!(problem(&cfg), "");
+    }
+
+    #[test]
+    fn a_config_dir_that_is_a_file_or_has_a_nul_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "x").unwrap();
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = '{}'", file.display()),
+        );
+        assert!(
+            problem(&cfg).contains("is a file, not a folder"),
+            "{}",
+            problem(&cfg)
+        );
+        let base = tmp.path().to_string_lossy().into_owned().replace('\\', "/");
+        let cfg = account(
+            "claude-work",
+            &format!("like = \"claude\"\nconfig_dir = \"{base}/a\\u0000b\""),
+        );
+        assert!(problem(&cfg).contains("NUL"), "{}", problem(&cfg));
+        assert!(!all(&cfg).iter().any(|a| a.name == "claude-work"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_is_kept_as_written_even_with_a_trailing_space_or_backslash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().to_string_lossy().into_owned();
+        for name in ["work ", "work\\"] {
+            let dir = format!("{base}/{name}");
+            let cfg = account(
+                "claude-work",
+                &format!("like = \"claude\"\nconfig_dir = '{dir}'"),
+            );
+            let all = all(&cfg);
+            let work = find(&all, "claude-work");
+            assert_eq!(work.env[0].1, dir);
+            assert_eq!(work.sessions[0].dir, format!("{dir}/projects"));
+        }
     }
 }

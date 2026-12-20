@@ -61,6 +61,7 @@ pub fn invoke(
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .current_dir(cwd)
+        .envs(agent.env.iter().map(|(k, v)| (k, v)))
         .env("SLEEPYTOKEN", "1")
         .env("CI", "1")
         .stdin(Stdio::null())
@@ -329,6 +330,8 @@ mod unix_tests {
             sessions: vec![],
             usage: UsageKind::None,
             path: None,
+            like: None,
+            env: Vec::new(),
             reserve_percent: None,
             daily_requests: None,
         };
@@ -342,6 +345,44 @@ mod unix_tests {
             &mut || TickAction::Continue,
         );
         (outcome, tmp)
+    }
+
+    #[test]
+    fn the_agent_runs_with_the_variables_of_its_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let agent = Agent {
+            name: "sh".into(),
+            command: [
+                "sh",
+                "-c",
+                "printf %s \"$CLAUDE_CONFIG_DIR\" > env.txt",
+                "{prompt}",
+            ]
+            .map(String::from)
+            .to_vec(),
+            limit_patterns: vec![],
+            sessions: vec![],
+            usage: UsageKind::None,
+            path: None,
+            like: None,
+            env: vec![("CLAUDE_CONFIG_DIR".into(), "/home/me/.claude-work".into())],
+            reserve_percent: None,
+            daily_requests: None,
+        };
+        let outcome = invoke(
+            &agent,
+            &Matcher::new(&[]),
+            "task",
+            tmp.path(),
+            &tmp.path().join("log.txt"),
+            Local::now() + chrono::Duration::seconds(60),
+            &mut || TickAction::Continue,
+        );
+        assert_eq!(outcome, Outcome::Ok);
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("env.txt")).unwrap(),
+            "/home/me/.claude-work"
+        );
     }
 
     /// The pid of the tool the agent started, which it wrote to `tool.pid`.
@@ -494,9 +535,32 @@ mod windows_tests {
             sessions: vec![],
             usage: UsageKind::None,
             path: None,
+            like: None,
+            env: Vec::new(),
             reserve_percent: None,
             daily_requests: None,
         }
+    }
+
+    #[test]
+    fn the_agent_runs_with_the_variables_of_its_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut agent = powershell_agent();
+        agent.env = vec![("CLAUDE_CONFIG_DIR".into(), "C:\\work\\claude-b".into())];
+        let outcome = invoke(
+            &agent,
+            &Matcher::new(&[]),
+            "Set-Content -NoNewline -Path env.txt -Value $env:CLAUDE_CONFIG_DIR",
+            tmp.path(),
+            &tmp.path().join("log.txt"),
+            Local::now() + chrono::Duration::seconds(60),
+            &mut || TickAction::Continue,
+        );
+        assert_eq!(outcome, Outcome::Ok);
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("env.txt")).unwrap(),
+            "C:\\work\\claude-b"
+        );
     }
 
     // The agent starts suspended so it can be put in the job first; it must still run to the end afterwards.

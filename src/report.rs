@@ -396,6 +396,8 @@ mod tests {
                 reserve_percent: None,
                 daily_requests: None,
                 path: None,
+                like: None,
+                env: Vec::new(),
             },
             usage: crate::usage::Usage::default(),
             blocked_until: None,

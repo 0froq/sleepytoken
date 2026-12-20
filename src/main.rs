@@ -348,6 +348,7 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             cfg.check_retry_minutes()?;
             cfg.check_reserves()?;
+            cfg.check_agents()?;
             let now = Local::now();
             let until_eff = until.or_else(|| cfg.wake.clone());
             let sched = schedule::Schedule::resolve(
@@ -431,9 +432,12 @@ fn real_main(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Status { json } => {
+            let rejected = agents::account_problems(&cfg, |k| std::env::var(k).ok());
+            let listed = |a: &agents::Agent| !rejected.iter().any(|(n, _)| *n == a.name);
             if json {
                 let agents: Vec<serde_json::Value> = agents::with_disabled(&cfg)
                     .iter()
+                    .filter(|a| listed(a))
                     .map(|agent| {
                         let enabled = !agents::is_disabled(&cfg, &agent.name);
                         let usage = agent
@@ -461,7 +465,14 @@ fn real_main(cli: Cli) -> Result<()> {
                 return Ok(());
             }
             ui::banner(env!("CARGO_PKG_VERSION"));
-            for agent in agents::with_disabled(&cfg) {
+            // An account the config names wrongly is left out of the list below: say why.
+            for (name, msg) in &rejected {
+                ui::safe_println!("  {} {}", ui::bold(&format!("{name:<8}")), ui::amber(msg));
+            }
+            for agent in agents::with_disabled(&cfg)
+                .into_iter()
+                .filter(|a| listed(a))
+            {
                 if agents::is_disabled(&cfg, &agent.name) {
                     ui::safe_println!(
                         "  {} {}",
