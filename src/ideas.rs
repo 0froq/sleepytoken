@@ -131,7 +131,8 @@ pub fn redact(text: &str) -> String {
             // A secret after its key name: `password: ...`, `SECRET_KEY=...`, and in JSON or
             // a dict, `"password": "..."`. A quoted value is hidden up to its closing quote,
             // spaces and escaped quotes like `\"` included. `primary_key` and `foreign_key` are not secrets, so the names
-            // ending in `key` are listed one by one.
+            // ending in `key` are listed one by one. A sentence like `Forgot password: add a
+            // reset link` is kept: see `starts_a_sentence`.
             r#"(?i)["']?(?:password|passwd|passphrase|secret[_-]?key|private[_-]?key|secret|token|api[_-]?key)["']?\s*[:=]\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\S+)"#,
             // `pwd` and `pass` are short, so they count only as a whole name or after `_` or `-`
             // (`MYSQL_PWD`, `DB_PASS`), not inside `bypass` or `compass`. The whole name goes
@@ -167,8 +168,20 @@ pub fn redact(text: &str) -> String {
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
     for re in patterns {
-        // Only the `sk-` and `pwd`/`pass` patterns have a group; for the others `${1}` is empty.
-        out = re.replace_all(&out, "${1}[redacted]").into_owned();
+        let before = out.clone();
+        out = re
+            .replace_all(&before, |c: &regex::Captures| {
+                let all = c.get(0).map_or("", |m| m.as_str());
+                let end = c.get(0).map_or(0, |m| m.end());
+                if starts_a_sentence(all, &before[end..]) {
+                    all.to_string()
+                } else {
+                    // Only the `sk-` and `pwd`/`pass` patterns have a group; for the others it
+                    // is empty.
+                    format!("{}[redacted]", c.get(1).map_or("", |m| m.as_str()))
+                }
+            })
+            .into_owned();
     }
     // An email address. `logo@2x.png` is an image at twice the size, not an address: what
     // follows the `@` is a scale like `2x` or `1.5x`, then an image extension. `me@2x.io` is
@@ -222,6 +235,25 @@ pub fn redact(text: &str) -> String {
             .into_owned();
     }
     out
+}
+
+/// `Forgot password: add a reset link`: after a key name, a colon and a space, one plain
+/// lowercase word that more words follow on its line is the next word of a sentence, not the
+/// secret. `password: hunter2`, `password=hunter`, a quoted value and a word at the end of the
+/// line are still secrets. `matched` is a match of a pattern in `redact` (only the key name
+/// ones can hold a `:` and a space), `after` the text that follows it.
+fn starts_a_sentence(matched: &str, after: &str) -> bool {
+    let Some((_, value)) = matched.split_once(':') else {
+        return false;
+    };
+    let word = value.trim_start_matches([' ', '\t']);
+    word.len() < value.len()
+        && !word.is_empty()
+        && word.bytes().all(|b| b.is_ascii_lowercase())
+        && after.starts_with([' ', '\t'])
+        && after
+            .trim_start_matches([' ', '\t'])
+            .starts_with(|c: char| c.is_alphabetic())
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -438,8 +470,56 @@ mod tests {
             ("run --pass=hunter2 now", "run --[redacted] now"),
             ("run -pass=hunter2 now", "run -[redacted] now"),
             ("run --password=hunter2 now", "run --[redacted] now"),
+            // Not the start of a sentence: a digit, `=`, no space, a quote, a capital letter,
+            // or nothing after the value on its line.
+            (
+                "Set password: hunter2 on the box",
+                "Set [redacted] on the box",
+            ),
+            (
+                "Set token: abc123def on the box",
+                "Set [redacted] on the box",
+            ),
+            (
+                "Set password=hunter2 on the box",
+                "Set [redacted] on the box",
+            ),
+            (
+                "Set password=swordfish on the box",
+                "Set [redacted] on the box",
+            ),
+            (
+                "Set password:swordfish on the box",
+                "Set [redacted] on the box",
+            ),
+            (
+                "Set password: Swordfish on the box",
+                "Set [redacted] on the box",
+            ),
+            (
+                r#"Set password: "swordfish" on the box"#,
+                "Set [redacted] on the box",
+            ),
+            (
+                "Set password: swordfish, then restart",
+                "Set [redacted] then restart",
+            ),
+            ("The staging password: swordfish", "The staging [redacted]"),
+            (
+                "The staging password: swordfish\nthen restart",
+                "The staging [redacted]\nthen restart",
+            ),
         ] {
             assert_eq!(redact(text), want, "{text}");
+        }
+        // After `password: ` or `token: ` with a space, one plain word that more words follow
+        // is the next word of a sentence.
+        for kept in [
+            "Forgot password: add a reset link to the login page",
+            "Refresh token: rotate it on every use, like the OAuth spec says",
+            "Boarding pass: print it at the hotel",
+        ] {
+            assert_eq!(redact(kept), kept);
         }
         for kept in ["bypass = true", "compass: north", "passport: valid"] {
             assert_eq!(redact(kept), kept);
