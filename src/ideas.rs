@@ -166,6 +166,38 @@ pub fn redact(text: &str) -> String {
     if let Some(re) = basic_auth {
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
+    // The `user:password` given to curl with `-u` or `--user`, with a space or `=`:
+    // `curl -u admin:[redacted] http://...` keeps the user. Only in a curl command, so
+    // `docker run -u 1000:1000` and `sort -u` stay, and only with a `:`, as `-u admin` alone
+    // has curl ask for the password.
+    static CURL_USER: OnceLock<Option<Regex>> = OnceLock::new();
+    let curl_user = CURL_USER.get_or_init(|| {
+        Regex::new(r#"(^|\s)(-u|--user)(\s+|=)("[^"\n]*"|'[^'\n]*'|[^\s"']+)"#).ok()
+    });
+    if let Some(re) = curl_user {
+        let before = out.clone();
+        out = re
+            .replace_all(&before, |c: &regex::Captures| {
+                let start = c.get(0).map_or(0, |m| m.start());
+                let value = &c[4];
+                let quote = value.strip_prefix(['"', '\'']).map_or("", |_| &value[..1]);
+                let inner = &value[quote.len()..value.len() - quote.len()];
+                // The command this flag belongs to: the text since the last `|`, `;` or line
+                // break. Not `&`, which a URL before the flag can hold.
+                let command = before[..start].rsplit(['|', ';', '\n']).next();
+                let in_curl = command.is_some_and(|cmd| {
+                    cmd.split(|ch: char| !ch.is_ascii_alphanumeric())
+                        .any(|word| word.eq_ignore_ascii_case("curl"))
+                });
+                match inner.split_once(':') {
+                    Some((user, password)) if in_curl && !password.is_empty() => {
+                        format!("{}{}{}{quote}{user}:[redacted]{quote}", &c[1], &c[2], &c[3])
+                    }
+                    _ => c[0].to_string(),
+                }
+            })
+            .into_owned();
+    }
     for re in patterns {
         // Only the `sk-` and `pwd`/`pass` patterns have a group; for the others `${1}` is empty.
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
@@ -548,6 +580,46 @@ mod tests {
             "Clone ssh://git@github.com/acme/web into the sandbox",
             "Open http://localhost:8080/admin after the build",
             "Open http://localhost:8080?next=home@top after the build",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+    }
+
+    #[test]
+    fn redacts_the_password_given_to_curl() {
+        for (text, want) in [
+            (
+                "Add a health check with curl -u admin:hunter2 http://localhost:8080/health",
+                "Add a health check with curl -u admin:[redacted] http://localhost:8080/health",
+            ),
+            (
+                "Check the registry with curl --user ci:s3cretpw https://registry.example.com/v2/",
+                "Check the registry with curl --user ci:[redacted] https://registry.example.com/v2/",
+            ),
+            (
+                "curl --user=ci:s3cretpw https://registry.example.com/v2/",
+                "curl --user=ci:[redacted] https://registry.example.com/v2/",
+            ),
+            (
+                "curl -s -u 'admin:hunter two' https://api.example.com/",
+                "curl -s -u 'admin:[redacted]' https://api.example.com/",
+            ),
+            (
+                r#"curl "https://api.example.com/?a=1&b=2" -u admin:hunter2"#,
+                r#"curl "https://api.example.com/?a=1&b=2" -u admin:[redacted]"#,
+            ),
+            (
+                r#"curl.exe -u "admin:hunter2" https://api.example.com/"#,
+                r#"curl.exe -u "admin:[redacted]" https://api.example.com/"#,
+            ),
+        ] {
+            assert_eq!(redact(text), want, "{text}");
+        }
+        for text in [
+            "Add a health check with curl -u admin http://localhost:8080/health",
+            "Dedupe the list with sort -u file before the import",
+            "Run docker run -u 1000:1000 alpine to check the owner",
+            "curl https://example.com/ | sort -u a:b",
         ] {
             assert_eq!(redact(text), text);
         }

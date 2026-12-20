@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The password given to curl with `-u` or `--user` is hidden, so a note reads `curl -u admin:[redacted] http://localhost:8080/health` and keeps the user name. `-u admin` with no password, `sort -u` and `docker run -u 1000:1000` are left as written. Before, `curl -u admin:hunter2` reached the picker with the password (#476).
 - A fix keeps its `TASK.md`, `GRILL.md`, `SPEC.md`, `NOTES.md` and `DONE.md` under `.sleepytoken/` in its worktree, and only `.sleepytoken/` is added to your repository's `.git/info/exclude`. Before, a new `NOTES.md` or `SPEC.md` of your own was ignored by git after one fix, and a repository that tracks one of these files had it taken for the fix's own. A fix from an older version is moved to the new place when you continue it; the lines an older version added to `info/exclude` stay until you delete them (#445, #446, #586 by @qinghuanandejiangshi).
 - Vietnamese titles keep their letters in folder and branch names: `Sửa lỗi đăng nhập` becomes `sua-loi-dang-nhap`, not `s-a-l-i-dang-nh-p` (#593 by @tannn86).
 - A TODO comment in Haskell, Lisp, PHP or Razor is shown without its closing `-}`, `|#`, `?>` or `*@`, as `/* */` and `<!-- -->` comments are (#594 by @tannn86).
