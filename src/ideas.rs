@@ -243,8 +243,8 @@ pub fn redact(text: &str) -> String {
 /// line are still secrets. Only `password`, `token`, `pwd` and `pass` read this way, so
 /// `secret: hunter then restart` and `api_key: sandbox then rotate` stay hidden. `matched` is a
 /// match of a pattern in `redact` (only the key name ones can hold a `:` and a space), `after`
-/// the text that follows it. A key an earlier pattern hid counts as a word there, so
-/// `Forgot password: add Bearer ...` keeps `password: add`.
+/// the text that follows it. A key an earlier pattern hid is not a word: in
+/// `password: pw ghp_...` the `pw` may be the password, so it stays hidden.
 fn starts_a_sentence(matched: &str, after: &str) -> bool {
     let Some((name, value)) = matched.split_once(':') else {
         return false;
@@ -261,7 +261,7 @@ fn starts_a_sentence(matched: &str, after: &str) -> bool {
         && !word.is_empty()
         && word.bytes().all(|b| b.is_ascii_lowercase())
         && next.len() < after.len()
-        && (next.starts_with(|c: char| c.is_alphabetic()) || next.starts_with("[redacted]"))
+        && next.starts_with(|c: char| c.is_alphabetic())
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -555,10 +555,15 @@ mod tests {
         ] {
             assert_eq!(redact(kept), kept);
         }
-        // A key hidden earlier in the sentence still counts as its next word.
+        // A key an earlier pattern hid is not the next word of a sentence: the word before it
+        // may be the password.
+        assert_eq!(
+            redact("password: pw ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+            "[redacted] [redacted]"
+        );
         assert_eq!(
             redact("Forgot password: add Bearer abcdefghijklmnopqrstuv"),
-            "Forgot password: add [redacted]"
+            "Forgot [redacted] [redacted]"
         );
         for kept in ["bypass = true", "compass: north", "passport: valid"] {
             assert_eq!(redact(kept), kept);
