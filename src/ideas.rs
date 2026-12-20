@@ -229,15 +229,21 @@ pub fn redact(text: &str) -> String {
 /// `_posts/2026-12-16-why-i-moved`: split on `/`, `-` and `_`, every piece is a number or a word,
 /// all lowercase, all capitals or capitalized. A key mixes case and digits inside its pieces,
 /// like `wJalrXUtnFEMI/K7MDENG`, and a hash mixes letters and digits, so they are not one.
+/// At least one piece must be a word: a run of numbers alone, like `1234-5678-...`, is not a path.
 fn path_or_slug(run: &str) -> bool {
-    run.split(['/', '-', '_']).all(|piece| {
+    let mut has_word = false;
+    let pieces_fit = run.split(['/', '-', '_']).all(|piece| {
+        if piece.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+        has_word = true;
         let mut rest = piece.chars();
         let first_is_letter = rest.next().is_some_and(|c| c.is_ascii_alphabetic());
         let rest = rest.as_str();
-        piece.bytes().all(|b| b.is_ascii_digit())
-            || (first_is_letter && rest.bytes().all(|b| b.is_ascii_lowercase()))
+        (first_is_letter && rest.bytes().all(|b| b.is_ascii_lowercase()))
             || piece.bytes().all(|b| b.is_ascii_uppercase())
-    })
+    });
+    pieces_fit && has_word
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -594,6 +600,9 @@ mod tests {
             "Zm9v/YmFy/QUJD/ZGVm/aGlq/a2xt/bW5v/cHFy/c3R1",
             // A word piece next to `+` or `=` is base64, not a path.
             "abcdefgh/1234/ijklmnop+qrstuvwx/5678/yzab==",
+            // Only numbers, alone or in groups: no word piece makes it a path.
+            "1234567890123456789012345678901234567890",
+            "2026/12/16-0042-9876-5432_1111-2222-3333-4444",
         ] {
             assert_eq!(redact(&format!("x {secret} y")), "x [redacted] y");
         }
