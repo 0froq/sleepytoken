@@ -194,7 +194,7 @@ fn todo_text(line: &str) -> &str {
         .unwrap_or(0);
     let text = &line[start..];
     let end = [
-        "*/", "-->", "#}", "--}}", "%>", "*)", "-}", "|#", "?>", "*@",
+        "*/", "-->", "#}", "--}}", "%>", "*)", "-}", "|#", " ?>", "*@",
     ]
     .iter()
     .filter_map(|mark| text.find(mark))
@@ -612,6 +612,10 @@ mod tests {
         assert_eq!(
             todo_text("<?php // TODO: escape the title ?>"),
             "TODO: escape the title"
+        );
+        assert_eq!(
+            todo_text("// TODO: accept a List<String?> here as well"),
+            "TODO: accept a List<String?> here as well"
         );
         assert_eq!(
             todo_text("@* TODO: move the header into a layout *@"),
