@@ -61,7 +61,7 @@ fn marker_label(line: &str) -> Option<bool> {
     let caps = R
         .get_or_init(|| {
             Regex::new(
-                r"(?i)^(?:[-*+]\s+|\d+[.)]\s+)?(\*\*|__)?(?:todo|idea|ideas|next|next steps?|later|someday|follow[- ]?ups?|backlog|not done|wishlist|open questions?|fikir)\b\s*(?:\*\*|__)?\s*[:\-–](.*)$",
+                r"(?i)^(?:[-*+]\s+|\d+[.)]\s+)?(\*\*|__)?(?:todo|idea|ideas|next|next steps?|later|someday|follow[- ]?ups?|backlog|not done|wishlist|open questions?|fikir)\b\s*(?:\*\*|__)?\s*(?::|[\-–](?:\s|$))(.*)$",
             )
             .ok()
         })
@@ -394,6 +394,14 @@ mod tests {
         assert!(!starts_like_idea("Next steps:"));
         assert!(!starts_like_idea("**TODO:**"));
         assert!(!starts_like_idea("Traces are examined later with the CLI:"));
+        // A dash after a marker word counts only with a space after it: `Next-gen` and
+        // `Todo-list` are hyphenated words, not labels.
+        assert!(!starts_like_idea("Next-gen consoles ship in March"));
+        assert!(!starts_like_idea("Todo-list apps all look the same"));
+        assert!(starts_like_idea(
+            "Idea - a menu bar app that shows the tokens left"
+        ));
+        assert!(starts_like_idea("Idea – a menu bar app"));
         assert!(idea_heading("Next steps"));
         assert!(!idea_heading("Breaking Changes"));
         for heading in ["TODO", "TODOs", "To-do", "To-Do", "To-dos", "To do"] {
