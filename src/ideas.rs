@@ -244,10 +244,24 @@ fn without_context(text: &str) -> &str {
         .unwrap_or(text)
 }
 
+/// `text` without a leading `TODO:`, `FIXME:` or `Idea:` label (any case), or an all-caps
+/// one like the `NEXT:` or `WAIT:` the Org source puts before an entry. Every task carries
+/// such a label, so it says nothing about which task it is.
+fn without_label(text: &str) -> &str {
+    static R: OnceLock<Option<Regex>> = OnceLock::new();
+    let label = R.get_or_init(|| {
+        Regex::new(r"^\s*(?:(?i:todo|fixme|ideas?)|[A-Z][A-Z0-9_-]*[A-Z0-9])\s*:\s").ok()
+    });
+    match label.as_ref().and_then(|re| re.find(text)) {
+        Some(m) => &text[m.end()..],
+        None => text,
+    }
+}
+
 /// The words of `text` that tell one idea from another, lowercased. A short word is kept
 /// when it has a digit in it, like `20` or `v2`: `Node 20` and `Node 22` are two tasks.
 fn words(text: &str) -> HashSet<String> {
-    without_context(text)
+    without_label(without_context(text))
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 2 || has_digit(w))
         .map(str::to_lowercase)
@@ -726,6 +740,48 @@ mod tests {
         let texts: Vec<&str> = ranked.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts.len(), 2, "expected two ideas, got {texts:?}");
         assert!(ranked.iter().all(|c| c.mentions == 1), "{texts:?}");
+
+        // Every Org entry and Markdown `TODO:` line starts with its label, so the label
+        // must not merge two short tasks either, whatever its case or keyword.
+        for (a, b) in [
+            (
+                "TODO: Write tests for the scheduler",
+                "TODO: Write docs for the scheduler",
+            ),
+            (
+                "todo: Write tests for the scheduler",
+                "Todo: Write docs for the scheduler",
+            ),
+            (
+                "NEXT: Write tests for the scheduler",
+                "NEXT: Write docs for the scheduler",
+            ),
+            (
+                "FIXME: Write tests for the scheduler",
+                "FIXME: Write docs for the scheduler",
+            ),
+            (
+                "Idea: Write tests for the scheduler",
+                "Idea: Write docs for the scheduler",
+            ),
+        ] {
+            let ranked = rank(
+                vec![item(a, "org", 3.0, 1), item(b, "org", 3.0, 1)],
+                10,
+                &[],
+            );
+            let texts: Vec<&str> = ranked.iter().map(|c| c.text.as_str()).collect();
+            assert_eq!(texts.len(), 2, "expected two ideas, got {texts:?}");
+        }
+        // Two copies of one TODO are still one idea.
+        let todo = "TODO: Write tests for the scheduler";
+        let ranked = rank(
+            vec![item(todo, "org", 3.0, 1), item(todo, "org", 3.0, 1)],
+            10,
+            &[],
+        );
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].mentions, 2);
     }
 
     #[test]
