@@ -240,20 +240,28 @@ pub fn redact(text: &str) -> String {
 /// `Forgot password: add a reset link`: after a key name, a colon and a space, one plain
 /// lowercase word that more words follow on its line is the next word of a sentence, not the
 /// secret. `password: hunter2`, `password=hunter`, a quoted value and a word at the end of the
-/// line are still secrets. `matched` is a match of a pattern in `redact` (only the key name
-/// ones can hold a `:` and a space), `after` the text that follows it.
+/// line are still secrets. Only `password`, `token`, `pwd` and `pass` read this way, so
+/// `secret: hunter then restart` and `api_key: sandbox then rotate` stay hidden. `matched` is a
+/// match of a pattern in `redact` (only the key name ones can hold a `:` and a space), `after`
+/// the text that follows it. A key an earlier pattern hid counts as a word there, so
+/// `Forgot password: add Bearer ...` keeps `password: add`.
 fn starts_a_sentence(matched: &str, after: &str) -> bool {
-    let Some((_, value)) = matched.split_once(':') else {
+    let Some((name, value)) = matched.split_once(':') else {
         return false;
     };
+    let name = name
+        .trim_end_matches(['"', '\'', ' ', '\t'])
+        .to_ascii_lowercase();
     let word = value.trim_start_matches([' ', '\t']);
-    word.len() < value.len()
+    let next = after.trim_start_matches([' ', '\t']);
+    ["password", "token", "pwd", "pass"]
+        .iter()
+        .any(|key| name.ends_with(key))
+        && word.len() < value.len()
         && !word.is_empty()
         && word.bytes().all(|b| b.is_ascii_lowercase())
-        && after.starts_with([' ', '\t'])
-        && after
-            .trim_start_matches([' ', '\t'])
-            .starts_with(|c: char| c.is_alphabetic())
+        && next.len() < after.len()
+        && (next.starts_with(|c: char| c.is_alphabetic()) || next.starts_with("[redacted]"))
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -509,6 +517,32 @@ mod tests {
                 "The staging password: swordfish\nthen restart",
                 "The staging [redacted]\nthen restart",
             ),
+            // The sentence reading is only for `password`, `token`, `pwd` and `pass`: other
+            // key names keep a plain lowercase word hidden.
+            (
+                "Rotate secret: hunter then restart",
+                "Rotate [redacted] then restart",
+            ),
+            (
+                "Set api_key: sandbox then rotate",
+                "Set [redacted] then rotate",
+            ),
+            (
+                "Set secret_key: sandbox then rotate",
+                "Set [redacted] then rotate",
+            ),
+            (
+                "Set private_key: sandbox then rotate",
+                "Set [redacted] then rotate",
+            ),
+            (
+                "Set passwd: sandbox then rotate",
+                "Set [redacted] then rotate",
+            ),
+            (
+                "Set passphrase: sandbox then rotate",
+                "Set [redacted] then rotate",
+            ),
         ] {
             assert_eq!(redact(text), want, "{text}");
         }
@@ -521,6 +555,11 @@ mod tests {
         ] {
             assert_eq!(redact(kept), kept);
         }
+        // A key hidden earlier in the sentence still counts as its next word.
+        assert_eq!(
+            redact("Forgot password: add Bearer abcdefghijklmnopqrstuv"),
+            "Forgot password: add [redacted]"
+        );
         for kept in ["bypass = true", "compass: north", "passport: valid"] {
             assert_eq!(redact(kept), kept);
         }
