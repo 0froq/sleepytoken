@@ -911,15 +911,16 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
             log.emit("handoff", me, &task.slug, "");
         }
         let grilling = matches!(task.phase(), Phase::Grill);
+        let in_subdir = task.branch.is_some();
         let (prompt, label) = match task.phase() {
-            Phase::Grill => (prompts::grill(&task.kind), "grilling"),
+            Phase::Grill => (prompts::grill(&task.kind, in_subdir), "grilling"),
             Phase::Build { continuing } => {
                 let mode = if continuing {
                     prompts::BuildMode::Continuing
                 } else {
                     prompts::BuildMode::Fresh
                 };
-                (prompts::build(&task.kind, mode), "building")
+                (prompts::build(&task.kind, mode, in_subdir), "building")
             }
         };
         let started = Local::now();
@@ -1069,7 +1070,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         }
         match &outcome {
             Outcome::Ok if grilling => {
-                if t.dir.join("SPEC.md").is_file() {
+                if t.state_file("SPEC.md").is_file() {
                     log.emit("made", me, &t.slug, "SPEC.md");
                 } else {
                     t.failures += 1;
@@ -1121,7 +1122,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("");
-            tasks::note_stop(&task.dir, me, why, &util::cut(last, 160));
+            tasks::note_stop(&task.dir, &task.state_dir(), me, why, &util::cut(last, 160));
         }
         let msg = format!(
             "sleepytoken: {me} run {run_no} ({label}){}",

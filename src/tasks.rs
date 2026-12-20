@@ -59,19 +59,46 @@ pub enum Phase {
 }
 
 impl Task {
+    /// Where sleepytoken keeps its own state files (`TASK.md`, `GRILL.md`, `SPEC.md`,
+    /// `NOTES.md`, `DONE.md`). For a fix running inside a user's repository worktree, they
+    /// live under `.sleepytoken/` so they never clash with files the repository tracks or
+    /// add common filenames to `.git/info/exclude` (#445, #446).
+    pub fn state_dir(&self) -> PathBuf {
+        if self.branch.is_some() {
+            self.dir.join(".sleepytoken")
+        } else {
+            self.dir.clone()
+        }
+    }
+
+    pub fn state_file(&self, name: &str) -> PathBuf {
+        self.state_dir().join(name)
+    }
+
     pub fn phase(&self) -> Phase {
-        if !self.dir.join("SPEC.md").is_file() {
+        if !self.state_file("SPEC.md").is_file() {
             Phase::Grill
         } else {
             Phase::Build {
-                continuing: self.dir.join("NOTES.md").is_file(),
+                continuing: self.state_file("NOTES.md").is_file(),
             }
         }
     }
 
     pub fn finished(&self) -> bool {
-        self.dir.join("DONE.md").is_file()
+        self.state_file("DONE.md").is_file()
     }
+}
+
+/// Locate a task folder's `TASK.md`, checking `.sleepytoken/TASK.md` (fix worktrees) first
+/// and then `TASK.md` at the root (build/research folders and legacy worktrees).
+pub fn find_task_md(dir: &Path) -> Option<PathBuf> {
+    let nested = dir.join(".sleepytoken/TASK.md");
+    if nested.is_file() {
+        return Some(nested);
+    }
+    let root = dir.join("TASK.md");
+    root.is_file().then_some(root)
 }
 
 pub fn parse_picks(output: &str) -> Vec<Pick> {
@@ -169,8 +196,8 @@ fn split_repo(text: &str) -> Option<(PathBuf, &str)> {
 pub fn pinned(text: &str, why: &str, night: &Path, taken: &[Task]) -> Task {
     if let Some(rest) = text.strip_prefix("continue ") {
         let dir = util::expand(rest.trim());
-        if dir.join("TASK.md").is_file() {
-            let task_md = std::fs::read_to_string(dir.join("TASK.md")).unwrap_or_default();
+        if let Some(task_path) = find_task_md(&dir) {
+            let task_md = std::fs::read_to_string(task_path).unwrap_or_default();
             let title = task_md
                 .lines()
                 .find_map(|l| l.strip_prefix("# "))
@@ -298,7 +325,6 @@ fn unique_branch(repo: &Path, base: &str) -> String {
 
 pub fn prepare(task: &mut Task, date: &str) -> anyhow::Result<()> {
     // A continued fix is already in its worktree, on its branch.
-    let continued_fix = task.kind == "fix" && task.branch.is_some();
     if let (true, None, Some(repo)) = (task.kind == "fix", &task.branch, task.repo.clone()) {
         let base = format!("sleepytoken/{date}-{}", task.slug);
         let branch = unique_branch(&repo, &base);
@@ -320,17 +346,15 @@ pub fn prepare(task: &mut Task, date: &str) -> anyhow::Result<()> {
         }
     }
     std::fs::create_dir_all(&task.dir)?;
+    std::fs::create_dir_all(task.dir.join(".sleepytoken"))?;
     // The last night's DONE.md is archived, so the night's own marker says whether it finished.
-    // In a continued fix it is sleepytoken's own, kept out of git by info/exclude; one the
-    // repository tracks is left alone.
-    let own_marker = task.branch.is_none()
-        || (continued_fix
-            && git(&task.dir, &["ls-files", "--error-unmatch", "DONE.md"]).is_some_and(|o| !o.ok));
-    if task.dir.join("DONE.md").is_file() && own_marker && task.dir.join("TASK.md").is_file() {
-        std::fs::rename(task.dir.join("DONE.md"), task.dir.join("DONE.previous.md"))?;
+    let done_file = task.state_file("DONE.md");
+    let task_file = task.state_file("TASK.md");
+    if done_file.is_file() && task_file.is_file() {
+        std::fs::rename(&done_file, task.state_file("DONE.previous.md"))?;
     }
-    if !task.dir.join("TASK.md").is_file() {
-        std::fs::write(task.dir.join("TASK.md"), task_md(task))?;
+    if !task_file.is_file() {
+        std::fs::write(&task_file, task_md(task))?;
     }
     if task.branch.is_some() {
         let exclude = task.dir.join(".git");
@@ -341,18 +365,11 @@ pub fn prepare(task: &mut Task, date: &str) -> anyhow::Result<()> {
                     info.parent().unwrap_or(Path::new(".")),
                 ));
                 let mut text = std::fs::read_to_string(&info).unwrap_or_default();
-                for name in [
-                    "TASK.md",
-                    "GRILL.md",
-                    "SPEC.md",
-                    "NOTES.md",
-                    "DONE.md",
-                    ".sleepytoken/",
-                ] {
-                    if !text.lines().any(|l| l == name) {
-                        text.push_str(name);
+                if !text.lines().any(|l| l == ".sleepytoken/") {
+                    if !text.is_empty() && !text.ends_with('\n') {
                         text.push('\n');
                     }
+                    text.push_str(".sleepytoken/\n");
                 }
                 if let Err(err) = std::fs::write(&info, text) {
                     crate::ui::fail(&format!("failed to update {}: {err}", info.display()));
@@ -360,7 +377,6 @@ pub fn prepare(task: &mut Task, date: &str) -> anyhow::Result<()> {
             }
         }
     }
-    std::fs::create_dir_all(task.dir.join(".sleepytoken"))?;
     if task.branch.is_none() && !task.dir.join(".git").exists() && util::which("git").is_some() {
         let ok = util::run_capture(
             Command::new("git")
@@ -471,28 +487,33 @@ pub fn checkpoint(dir: &Path, message: &str) -> Checkpoint {
     }
 }
 
-pub fn note_stop(dir: &Path, agent: &str, why: &str, last_words: &str) {
-    let mut text = std::fs::read_to_string(dir.join("NOTES.md")).unwrap_or_default();
+pub fn note_stop(work_dir: &Path, state_dir: &Path, agent: &str, why: &str, last_words: &str) {
+    let notes_path = state_dir.join("NOTES.md");
+    let mut text = std::fs::read_to_string(&notes_path).unwrap_or_default();
     if !text.is_empty() {
         if !text.ends_with('\n') {
             text.push('\n');
         }
         text.push('\n');
     }
-    let carry_on = if dir.join("SPEC.md").exists() {
-        "SPEC.md"
+    let prefix = if state_dir != work_dir {
+        ".sleepytoken/"
     } else {
-        "the grilling (TASK.md and GRILL.md)"
+        ""
+    };
+    let carry_on = if state_dir.join("SPEC.md").exists() {
+        format!("{prefix}SPEC.md")
+    } else {
+        format!("the grilling ({prefix}TASK.md and {prefix}GRILL.md)")
     };
     text.push_str(&format!(
         "## Saved by sleepytoken at {}\n\n{agent} stopped: {why}. Everything it wrote so far is saved in this folder{}. The next agent continues from here: check what exists, then carry on with {carry_on}.\n",
         chrono::Local::now().format("%H:%M"),
-        if dir.join(".git").exists() { " and committed" } else { "" },
+        if work_dir.join(".git").exists() { " and committed" } else { "" },
     ));
     if !last_words.is_empty() {
         text.push_str(&format!("\nIts last output: \"{last_words}\"\n"));
     }
-    let notes_path = dir.join("NOTES.md");
     if let Err(err) = std::fs::write(&notes_path, text) {
         crate::ui::fail(&format!("failed to write {}: {err}", notes_path.display()));
     }
@@ -756,6 +777,7 @@ mod tests {
         ));
         note_stop(
             &task.dir,
+            &task.state_dir(),
             "claude",
             "it hit its usage limit",
             "writing tests",
@@ -767,7 +789,13 @@ mod tests {
         assert!(notes.contains("carry on with the grilling (TASK.md and GRILL.md)"));
 
         std::fs::write(task.dir.join("SPEC.md"), "# Spec\n").unwrap();
-        note_stop(&task.dir, "codex", "it exited with an error", "");
+        note_stop(
+            &task.dir,
+            &task.state_dir(),
+            "codex",
+            "it exited with an error",
+            "",
+        );
         let notes = std::fs::read_to_string(task.dir.join("NOTES.md")).unwrap();
         assert!(notes.contains("carry on with SPEC.md"));
     }
@@ -1128,11 +1156,11 @@ mod tests {
             Some(std::fs::canonicalize(&repo).unwrap())
         );
         // The first night finished; continuing it archives that marker, as for a build.
-        std::fs::write(t1.dir.join("DONE.md"), "done\n").unwrap();
+        std::fs::write(t1.state_file("DONE.md"), "done\n").unwrap();
         // `prepare` leaves the worktree as it is instead of making a second one.
         prepare(&mut t2, "2026-12-10").unwrap();
-        assert!(!t2.dir.join("DONE.md").exists());
-        assert!(t2.dir.join("DONE.previous.md").is_file());
+        assert!(!t2.state_file("DONE.md").exists());
+        assert!(t2.state_file("DONE.previous.md").is_file());
         assert_eq!(t2.kind, "fix");
         assert_eq!(t2.branch.as_deref(), Some(branch.as_str()));
         assert_eq!(t2.dir, t1.dir);
@@ -1174,5 +1202,76 @@ mod tests {
         );
         let branch = t2.branch.unwrap();
         assert!(git(&named, &["log", "-1", &branch]).is_some_and(|o| o.ok));
+    }
+
+    #[test]
+    fn fix_prepare_does_not_ignore_notes_in_main_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("project");
+        std::fs::create_dir_all(&repo).unwrap();
+        assert!(git(&repo, &["init", "-q"]).is_some_and(|o| o.ok));
+        std::fs::write(repo.join("README.md"), "hi\n").unwrap();
+        assert!(git(&repo, &["add", "-A"]).is_some_and(|o| o.ok));
+        assert!(git(&repo, &["commit", "-q", "-m", "init"]).is_some_and(|o| o.ok));
+
+        let night = tmp.path().join("2026-12-17");
+        let mut t = pinned("Fix parser bug", "", &night, &[]);
+        t.kind = "fix".into();
+        t.repo = Some(repo.clone());
+        prepare(&mut t, "2026-12-17").unwrap();
+
+        std::fs::write(repo.join("NOTES.md"), "my own notes\n").unwrap();
+        let status = git(&repo, &["status", "--short"]).unwrap();
+        assert!(status.ok);
+        assert!(
+            status.stdout.contains("NOTES.md"),
+            "NOTES.md should remain visible in main checkout git status: {}",
+            status.stdout
+        );
+    }
+
+    #[test]
+    fn fix_in_repo_tracking_state_files_keeps_its_own_under_sleepytoken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("project");
+        std::fs::create_dir_all(&repo).unwrap();
+        assert!(git(&repo, &["init", "-q"]).is_some_and(|o| o.ok));
+        for (name, content) in [
+            ("TASK.md", "repo task\n"),
+            ("SPEC.md", "repo spec\n"),
+            ("NOTES.md", "repo notes\n"),
+            ("DONE.md", "repo done\n"),
+        ] {
+            std::fs::write(repo.join(name), content).unwrap();
+        }
+        assert!(git(&repo, &["add", "-A"]).is_some_and(|o| o.ok));
+        assert!(git(&repo, &["commit", "-q", "-m", "init"]).is_some_and(|o| o.ok));
+
+        let night = tmp.path().join("2026-12-17");
+        let mut t = pinned("Fix parser bug", "", &night, &[]);
+        t.kind = "fix".into();
+        t.repo = Some(repo.clone());
+        prepare(&mut t, "2026-12-17").unwrap();
+
+        assert!(matches!(t.phase(), Phase::Grill));
+        assert!(!t.finished());
+        let task_md = std::fs::read_to_string(t.state_file("TASK.md")).unwrap();
+        assert!(task_md.contains("# Fix parser bug"), "{task_md}");
+        assert_eq!(
+            std::fs::read_to_string(t.dir.join("TASK.md"))
+                .unwrap()
+                .trim(),
+            "repo task"
+        );
+
+        note_stop(&t.dir, &t.state_dir(), "codex", "it hit its limit", "");
+        assert_eq!(
+            std::fs::read_to_string(t.dir.join("NOTES.md"))
+                .unwrap()
+                .trim(),
+            "repo notes"
+        );
+        let own_notes = std::fs::read_to_string(t.state_file("NOTES.md")).unwrap();
+        assert!(own_notes.contains("codex stopped: it hit its limit"));
     }
 }
