@@ -76,8 +76,13 @@ fn paint(code: &str, text: &str) -> String {
 
 pub fn shown(t: &str) -> String {
     if enabled() {
-        return t.to_string();
+        t.to_string()
+    } else {
+        strip_ansi(t)
     }
+}
+
+pub(crate) fn strip_ansi(t: &str) -> String {
     let mut out = String::with_capacity(t.len());
     let mut chars = t.chars();
     while let Some(c) = chars.next() {

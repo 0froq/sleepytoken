@@ -803,7 +803,7 @@ daily_requests = 500
 "#,
         )
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -825,7 +825,7 @@ daily_requests = 500
             "[agents.gemini]\nenabled = false\ndaily_requests = 500\n[agents.codex]\nenabled = false\ndaily_requests = 500\n",
         )
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -846,7 +846,7 @@ daily_requests = 500
     #[test]
     fn format_show_flags_an_empty_only_list() {
         let cfg: Config = toml::from_str("[sources]\nonly = []\n").unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         assert!(
             out.contains("only: nothing (no source is read, so no idea is found)"),
             "{out}"
@@ -856,7 +856,7 @@ daily_requests = 500
     #[test]
     fn format_show_flags_a_notify_url_that_will_be_ignored() {
         let cfg: Config = toml::from_str("notify_url = \"ntfy.sh/my-sleepytoken\"\n").unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         assert!(
             out.contains("ntfy.sh/my-sleepytoken (ignored: needs https:// or http://)"),
             "{out}"
@@ -870,7 +870,7 @@ daily_requests = 500
     fn format_show_marks_an_unknown_picker() {
         let line = |toml_text: &str| -> String {
             let cfg: Config = toml::from_str(toml_text).unwrap();
-            let out = ui::shown(&show(&cfg, None).unwrap());
+            let out = ui::strip_ansi(&show(&cfg, None).unwrap());
             out.lines()
                 .find(|l| l.contains("picker"))
                 .unwrap_or_default()
@@ -919,7 +919,7 @@ skip = ["markdown", "my-agent", "claude"]
 "#,
         )
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         assert!(
             out.contains(
                 "only: markdwon (unknown source), codex (agent disabled), markdown, my-agent"
@@ -944,7 +944,7 @@ skip = ["markdown", "my-agent", "claude"]
         cfg.sources.markdown = vec![notes.display().to_string(), missing.display().to_string()];
         cfg.sources.org = vec![todo.display().to_string()];
         cfg.sources.repos = vec![tmp.path().join("cdoe").display().to_string()];
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         assert!(
             out.contains(&format!(
                 "markdown: {}, {} (not found) · ",
@@ -981,7 +981,7 @@ sessions = [{:?}, {:?}]
             missing.display().to_string()
         ))
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         assert!(
             out.contains(&format!(
                 "sessions: {}, {} (not found)",
@@ -1043,7 +1043,7 @@ command = ["my-agent", "--prompt", "{prompt}"]
 "#,
         )
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -1101,7 +1101,7 @@ command = ["my-agent", "--prompt", "{prompt}"]
                 },
             );
         }
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -1131,7 +1131,7 @@ daily_requests = 1000
 "#,
         )
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -1159,7 +1159,7 @@ sessions = []
 "#,
         )
         .unwrap();
-        let out = ui::shown(&show(&cfg, None).unwrap());
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let line = |name: &str| {
             out.lines()
                 .find(|l| l.trim_start().starts_with(&format!("{name} ")))
@@ -1184,7 +1184,7 @@ limit_patterns = ["out of tokens", "no juice left (plan: free"]
 "#,
         )
         .unwrap();
-        let out = show(&cfg, None).unwrap();
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let fake_line = out
             .lines()
             .find(|l| l.trim_start().starts_with("fake"))
@@ -1210,7 +1210,7 @@ limit_patterns = ["", "out of tokens"]
 "#,
         )
         .unwrap();
-        let out = show(&cfg, None).unwrap();
+        let out = ui::strip_ansi(&show(&cfg, None).unwrap());
         let fake_line = out
             .lines()
             .find(|l| l.trim_start().starts_with("fake"))
