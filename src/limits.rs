@@ -172,7 +172,13 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         &CLOCK,
         r"(?i)(?:resets?|reset at|try again at|available at|until)\s+(?:on\s+)?(?:at\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?(?:\s*\(([^()\s]+)\)|\s+([a-z]+/[a-z0-9_+\-/]+)\b|\s+(utc|gmt|[ecmp][sd]?t)(?:([+-])(\d{1,2})(?::?(\d{2}))?)?\b)?",
     )?;
-    let c = clock.captures_iter(text).last()?;
+    clock
+        .captures_iter(text)
+        .filter_map(|c| parse_clock_capture(&c, now))
+        .last()
+}
+
+fn parse_clock_capture(c: &regex::Captures<'_>, now: DateTime<Local>) -> Option<DateTime<Local>> {
     let mut hour: u32 = c[4].parse().ok()?;
     let minute: u32 = c.get(5).map_or(Some(0), |m| m.as_str().parse().ok())?;
     match c.get(6).map(|m| m.as_str().to_ascii_lowercase()) {
@@ -195,9 +201,9 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         let seconds = (hours * 60 + minutes) * 60 * if sign.as_str() == "-" { -1 } else { 1 };
         return match chrono::FixedOffset::east_opt(seconds) {
             Some(offset) if minutes < 60 && (abbreviation == "UTC" || abbreviation == "GMT") => {
-                clock_reset(&offset, &c, time, now)
+                clock_reset(&offset, c, time, now)
             }
-            _ => clock_reset(&Local, &c, time, now),
+            _ => clock_reset(&Local, c, time, now),
         };
     }
     let zone = c
@@ -206,8 +212,8 @@ pub fn parse_reset(text: &str, now: DateTime<Local>) -> Option<DateTime<Local>> 
         .or(c.get(9))
         .and_then(|z| named_zone(z.as_str()));
     match zone {
-        Some(tz) => clock_reset(&tz, &c, time, now),
-        None => clock_reset(&Local, &c, time, now),
+        Some(tz) => clock_reset(&tz, c, time, now),
+        None => clock_reset(&Local, c, time, now),
     }
 }
 
@@ -916,6 +922,18 @@ mod tests {
         assert_eq!(
             parse_reset("limit reached until 3 files are done", at(1, 0)),
             None
+        );
+    }
+
+    #[test]
+    fn trailing_bare_number_does_not_mask_earlier_clock_reset() {
+        let now = at(13, 0);
+        assert_eq!(
+            parse_reset(
+                "You've hit your limit · resets 3pm. Retry until 5 attempts fail.",
+                now
+            ),
+            Some(at(15, 0))
         );
     }
 }
