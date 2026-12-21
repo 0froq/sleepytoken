@@ -90,10 +90,20 @@ fn codex_rate_limits_value(path: &Path) -> Option<Value> {
         .find_map(codex_rate_limits_line)
 }
 
+fn codex_has_window(limits: &Value) -> bool {
+    ["primary", "secondary"].iter().any(|key| {
+        limits
+            .get(*key)
+            .and_then(|w| w.get("used_percent"))
+            .and_then(Value::as_f64)
+            .is_some()
+    })
+}
+
 fn codex_rate_limits_line(line: &str) -> Option<Value> {
     let value = serde_json::from_str::<Value>(line).ok()?;
     find_key(&value, "rate_limits")
-        .filter(|limits| limits.is_object())
+        .filter(|limits| limits.is_object() && codex_has_window(limits))
         .cloned()
 }
 
@@ -1198,5 +1208,32 @@ not json
         // And a night keeps one state per agent name, so the two never share a limit.
         assert_ne!(a.name, b.name);
         assert_ne!(a.env, b.env);
+    }
+
+    #[test]
+    fn codex_file_skips_empty_or_null_rate_limits_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let future = (Local::now() + chrono::Duration::hours(2)).timestamp();
+        let file = dir.path().join("rollout.jsonl");
+        std::fs::write(
+            &file,
+            format!(
+                "{{\"rate_limits\":{{\"primary\":{{\"used_percent\":100.0,\"resets_at\":{future}}}}}}}\n\
+                 {{\"rate_limits\":{{}}}}\n\
+                 {{\"rate_limits\":{{\"primary\":null,\"secondary\":null}}}}\n"
+            ),
+        )
+        .unwrap();
+        let usage = codex_file(&file).expect("should fall back to earlier valid rate_limits");
+        assert_eq!(usage.left_percent, Some(0.0));
+        assert!(usage.blocked_until.is_some());
+
+        let only_empty = dir.path().join("empty.jsonl");
+        std::fs::write(
+            &only_empty,
+            "{\"rate_limits\":{\"primary\":null,\"secondary\":null}}\n",
+        )
+        .unwrap();
+        assert!(codex_file(&only_empty).is_none());
     }
 }
