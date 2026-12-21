@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A link or path with a number in it, like `https://github.com/acme/web-frontend-monorepo/pull/1234/files` or `_posts/2026-12-16-why-i-moved-my-blog-to-zola.md`, stays in the idea when every piece between `/`, `-` and `_` is a word or a number and at least one is a word. Keys, base64, commit hashes and long runs of numbers are still hidden. Before, the number was enough for the run to be shown as `[redacted]`, as in `Review https://github.[redacted] before Friday` (#473).
 - A fix keeps its `TASK.md`, `GRILL.md`, `SPEC.md`, `NOTES.md` and `DONE.md` under `.sleepytoken/` in its worktree, and only `.sleepytoken/` is added to your repository's `.git/info/exclude`. Before, a new `NOTES.md` or `SPEC.md` of your own was ignored by git after one fix, and a repository that tracks one of these files had it taken for the fix's own. A fix from an older version is moved to the new place when you continue it; the lines an older version added to `info/exclude` stay until you delete them (#445, #446, #586 by @qinghuanandejiangshi).
 - Vietnamese titles keep their letters in folder and branch names: `Sửa lỗi đăng nhập` becomes `sua-loi-dang-nhap`, not `s-a-l-i-dang-nh-p` (#593 by @tannn86).
 - A TODO comment in Haskell, Lisp, PHP or Razor is shown without its closing `-}`, `|#`, `?>` or `*@`, as `/* */` and `<!-- -->` comments are (#594 by @tannn86).
