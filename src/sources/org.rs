@@ -798,9 +798,10 @@ pub(super) fn is_archive_dir(e: &walkdir::DirEntry) -> bool {
 pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
     let mut files = Vec::new();
     for dir in org_dirs(cfg) {
-        // Within one folder, a subfolder reached through several symlinks is walked
-        // once. Each configured folder keeps its own depth allowance.
-        let mut visited: HashSet<PathBuf> = HashSet::new();
+        // Within one folder, a subfolder reached through several symlinks is walked at its
+        // shallowest depth so reaching it first at MAX_DEPTH does not hide its children.
+        let mut visited: std::collections::HashMap<PathBuf, usize> =
+            std::collections::HashMap::new();
         if dir.is_file() {
             files.push(dir);
             continue;
@@ -808,6 +809,7 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
         for entry in WalkDir::new(&dir)
             .max_depth(MAX_DEPTH)
             .follow_links(true)
+            .sort_by_file_name()
             .into_iter()
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
@@ -825,9 +827,15 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
                 {
                     return false;
                 }
-                !e.file_type().is_dir()
-                    || visited
-                        .insert(std::fs::canonicalize(e.path()).unwrap_or_else(|_| e.path().into()))
+                if !e.file_type().is_dir() {
+                    return true;
+                }
+                let real = std::fs::canonicalize(e.path()).unwrap_or_else(|_| e.path().into());
+                if visited.get(&real).is_some_and(|&depth| depth <= e.depth()) {
+                    return false;
+                }
+                visited.insert(real, e.depth());
+                true
             })
             .flatten()
         {
@@ -1447,5 +1455,32 @@ Pro covers teams up to five people, with a trial of seven days.
         let items = parse(body, "org", "o.org", Local::now(), 21);
         assert_eq!(items.len(), 1);
         assert!(items[0].text.contains("TODO: old task"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_first_reached_at_the_depth_limit_is_rewalked_via_a_shallow_link() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let shared = tmp.path().join("shared");
+        std::fs::create_dir_all(shared.join("sub")).unwrap();
+        std::fs::write(
+            shared.join("sub/ideas.org"),
+            "* TODO Build a tiny menu bar token meter\n",
+        )
+        .unwrap();
+
+        let root = tmp.path().join("org_root");
+        let deep_parent = root.join("a/b/c/d/e/f/g");
+        std::fs::create_dir_all(&deep_parent).unwrap();
+        symlink(&shared, deep_parent.join("deep-link")).unwrap();
+        symlink(&shared, root.join("z-shared")).unwrap();
+
+        let mut cfg = Config::default();
+        cfg.sources.org.push(root.display().to_string());
+        let (items, files) = org(&cfg);
+        assert_eq!((items.len(), files), (1, 1));
+        assert!(items[0].text.contains("Build a tiny menu bar token meter"));
     }
 }
