@@ -1004,6 +1004,35 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         // task until it goes back to Pending below, so a lock still here was left by a killed git.
         // Left in place, it would refuse the save after this run and every later one.
         tasks::clear_stale_index_lock(&task.dir);
+        // Write NOTES.md and checkpoint git while this worker still owns the task (status == Running),
+        // so another worker cannot claim the worktree before the handoff note and commit finish.
+        let stop_reason = match &outcome {
+            Outcome::Ok => None,
+            Outcome::Limit(_) => Some("it hit its usage limit"),
+            Outcome::Reserved => Some("it reached its morning budget reserve"),
+            Outcome::Timeout(at) if *at >= sched.wake => Some("the night ended at your wake time"),
+            Outcome::Timeout(_) if runner::stopped() => Some("you stopped the night"),
+            Outcome::Timeout(_) => Some("its run took too long"),
+            Outcome::Failed(_) => Some("it exited with an error"),
+        };
+        if let Some(why) = stop_reason {
+            let tail = util::read_tail(&log_path, 4096);
+            let last = tail
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("");
+            tasks::note_stop(&task.dir, &task.state_dir(), me, why, &util::cut(last, 160));
+        }
+        let msg = format!(
+            "sleepytoken: {me} run {run_no} ({label}){}",
+            stop_reason
+                .map(|w| format!(", stopped: {w}"))
+                .unwrap_or_default()
+        );
+        if let tasks::Checkpoint::Saved(stat) = tasks::checkpoint(&task.dir, &msg) {
+            log.emit("saved", me, &task.slug, &stat);
+        }
 
         let mut s = lock();
         let st = &mut s.agents[i];
@@ -1106,33 +1135,6 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
             log.emit("retire", me, "", "stopped after 3 failures in a row");
         }
         drop(s);
-        let stop_reason = match &outcome {
-            Outcome::Ok => None,
-            Outcome::Limit(_) => Some("it hit its usage limit"),
-            Outcome::Reserved => Some("it reached its morning budget reserve"),
-            Outcome::Timeout(at) if *at >= sched.wake => Some("the night ended at your wake time"),
-            Outcome::Timeout(_) if runner::stopped() => Some("you stopped the night"),
-            Outcome::Timeout(_) => Some("its run took too long"),
-            Outcome::Failed(_) => Some("it exited with an error"),
-        };
-        if let Some(why) = stop_reason {
-            let tail = util::read_tail(&log_path, 4096);
-            let last = tail
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("");
-            tasks::note_stop(&task.dir, &task.state_dir(), me, why, &util::cut(last, 160));
-        }
-        let msg = format!(
-            "sleepytoken: {me} run {run_no} ({label}){}",
-            stop_reason
-                .map(|w| format!(", stopped: {w}"))
-                .unwrap_or_default()
-        );
-        if let tasks::Checkpoint::Saved(stat) = tasks::checkpoint(&task.dir, &msg) {
-            log.emit("saved", me, &task.slug, &stat);
-        }
         refresh_report(shared, night);
     }
 }
