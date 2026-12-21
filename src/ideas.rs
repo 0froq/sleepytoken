@@ -176,6 +176,10 @@ pub fn redact(text: &str) -> String {
     static EMAIL: OnceLock<Option<Regex>> = OnceLock::new();
     let email =
         EMAIL.get_or_init(|| Regex::new(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}").ok());
+    // `wg-quick@wg0.service` is a systemd template unit, not an address: no top-level domain
+    // is a unit type, while `me@example.services` is still an address.
+    static UNIT: OnceLock<Option<Regex>> = OnceLock::new();
+    let unit = UNIT.get_or_init(|| Regex::new(r"\.(?:service|socket|timer|mount|path)$").ok());
     static SCALE: OnceLock<Option<Regex>> = OnceLock::new();
     let scale = SCALE.get_or_init(|| {
         Regex::new(
@@ -200,6 +204,7 @@ pub fn redact(text: &str) -> String {
                 let extends_local_part =
                     prev.next().is_some_and(local) && prev.next().is_some_and(local);
                 if scale.as_ref().is_some_and(|re| re.is_match(&c[0]))
+                    || unit.as_ref().is_some_and(|re| re.is_match(&c[0]))
                     || before[..start].ends_with("://")
                     || (c[0].starts_with("git@") && !extends_local_part)
                 {
@@ -672,6 +677,21 @@ mod tests {
             "me@x2.dev",
             "me@2x.io",
         ] {
+            let out = redact(&format!("write to {email} later"));
+            assert!(!out.contains(email), "{email} survived: {out}");
+        }
+    }
+
+    #[test]
+    fn systemd_template_units_are_not_emails() {
+        for line in [
+            "Enable wg-quick@wg0.service on the new VPS after the reboot",
+            "Check why syncthing@erkam.service restarts every night",
+            "Start getty@tty1.service, then backup@home.timer and data@disk.mount",
+        ] {
+            assert_eq!(redact(line), line);
+        }
+        for email in ["me@example.com", "me@example.services"] {
             let out = redact(&format!("write to {email} later"));
             assert!(!out.contains(email), "{email} survived: {out}");
         }
