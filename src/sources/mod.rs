@@ -745,8 +745,11 @@ fn without_task_signs(text: &str) -> Cow<'_, str> {
             if let Some(n) = span_len {
                 kept.push_str(&rest[..n]);
                 rest = &rest[n..];
-                continue;
+            } else {
+                kept.push_str(&rest[..ticks]);
+                rest = &rest[ticks..];
             }
+            continue;
         }
         let dropped = if PRIORITY_SIGNS.contains(&c) {
             Some(after_sign(after))
@@ -2113,5 +2116,11 @@ mod tests {
         let items = lines_with_ideas(body, "markdown", "notes.md", Local::now(), None);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].text, "Idea: Add a font picker");
+    }
+
+    #[test]
+    fn unclosed_backtick_run_does_not_misalign_later_code_span() {
+        let input = "Document ``unclosed and `[due:: 2026-12-18]` syntax";
+        assert_eq!(without_task_signs(input), input);
     }
 }
