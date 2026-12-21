@@ -168,6 +168,36 @@ pub fn redact(text: &str) -> String {
     if let Some(re) = basic_auth {
         out = re.replace_all(&out, "${1}[redacted]").into_owned();
     }
+    // The `user:password` given to curl with `-u` or `--user`, with a space or `=`:
+    // `curl -u admin:[redacted] http://...` keeps the user. Only in a curl command, so
+    // `docker run -u 1000:1000` and `sort -u` stay, and only with a `:`, as `-u admin` alone
+    // has curl ask for the password. The value is one shell word: unquoted, with `\` escaping
+    // the next character as in `two\ words`, `"..."` with `\"` inside, `'...'`, or those side by
+    // side, like `admin:'two words'`; an unquoted `;` or `|` ends it. A command after `;`, `|`,
+    // `&&` or `||` is not curl's: see `command_start`.
+    static CURL_USER: OnceLock<Option<Regex>> = OnceLock::new();
+    let curl_user = CURL_USER.get_or_init(|| {
+        Regex::new(
+            r#"(^|\s)(-u|--user)(\s+|=)((?:"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\\[^\n]|[^\s"';|\\]+)+)"#,
+        )
+        .ok()
+    });
+    if let Some(re) = curl_user {
+        let before = out.clone();
+        out = re
+            .replace_all(&before, |c: &regex::Captures| {
+                let start = c.get(0).map_or(0, |m| m.start());
+                let command = &before[command_start(&before[..start])..start];
+                let in_curl = command
+                    .split(|ch: char| !ch.is_ascii_alphanumeric())
+                    .any(|word| word.eq_ignore_ascii_case("curl"));
+                match hide_curl_password(&c[4]) {
+                    Some(value) if in_curl => format!("{}{}{}{value}", &c[1], &c[2], &c[3]),
+                    _ => c[0].to_string(),
+                }
+            })
+            .into_owned();
+    }
     for re in patterns {
         let before = out.clone();
         out = re
@@ -298,6 +328,118 @@ fn names_a_value(text: &str) -> bool {
     text.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
         .trim_start_matches([' ', '\t'])
         .starts_with([':', '='])
+}
+
+/// Where the shell command at the end of `text` starts: after the last `;`, `|`, `||`, `&&` or
+/// line break outside quotes, or a lone `&` with spaces around it. The `&` in a URL's `?a=1&b=2`
+/// does not end a command, nor does an escaped `\;` or `\|`. A quote with no closing quote on its line is not a quote, and
+/// an apostrophe like the ones in `Don't use curl; it's ...` does not start one.
+fn command_start(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    // Whether the quote at `i` starts a quoted part: it closes on the same line.
+    let opens = |i: usize| {
+        let q = bytes[i];
+        (q == b'"' || !is_contraction(text, i))
+            && text[i + 1..]
+                .find([q as char, '\n'])
+                .is_some_and(|j| bytes[i + 1 + j] == q)
+    };
+    let mut start = 0;
+    let mut quote = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(b'"') if b == b'\\' => i += 1,
+            Some(q) if b == q => quote = None,
+            Some(_) if b == b'\n' => {
+                quote = None;
+                start = i + 1;
+            }
+            Some(_) => {}
+            None => match b {
+                b'\\' => i += 1,
+                b'"' | b'\'' if opens(i) => quote = Some(b),
+                b';' | b'|' | b'\n' => start = i + 1,
+                b'&' if bytes.get(i + 1) == Some(&b'&') => {
+                    i += 1;
+                    start = i + 1;
+                }
+                b'&' if text[..i].ends_with([' ', '\t'])
+                    && text[i + 1..].starts_with([' ', '\t']) =>
+                {
+                    start = i + 1;
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    start
+}
+
+/// Whether the `'` at `i` sits between a letter and an English contraction ending, as in
+/// `don't`, `it's`, `I'm`, `we'll`, `you're`, `I've` or `I'd`.
+fn is_contraction(text: &str, i: usize) -> bool {
+    let after = &text[i + 1..];
+    text[..i]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphabetic)
+        && ["t", "s", "d", "m", "ll", "re", "ve"].iter().any(|end| {
+            after
+                .get(..end.len())
+                .is_some_and(|a| a.eq_ignore_ascii_case(end))
+                && !after[end.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric)
+        })
+}
+
+/// The `user:password` shell word given to curl, with everything after the first `:` hidden
+/// and a quote that `:` was in closed again: `admin:[redacted]`, `"admin:[redacted]"`. `None`
+/// with no `:` or an empty password after it, like `admin:` or `admin:''`, as curl then asks
+/// for the password.
+fn hide_curl_password(word: &str) -> Option<String> {
+    let bytes = word.as_bytes();
+    let mut quote = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            // In double quotes a backslash only escapes these; `\:` keeps both characters.
+            Some(b'"')
+                if b == b'\\' && matches!(bytes.get(i + 1), Some(b'"' | b'\\' | b'$' | b'`')) =>
+            {
+                i += 1
+            }
+            Some(q) if b == q => quote = None,
+            // Unquoted, `\:` is still a `:`; any other escaped character, like a quote, is text.
+            None if b == b'\\' && bytes.get(i + 1) != Some(&b':') => i += 1,
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            _ if b == b':' => {
+                let close = quote.map_or(String::new(), |q| char::from(q).to_string());
+                return has_text(&bytes[i + 1..], quote)
+                    .then(|| format!("{}[redacted]{close}", &word[..=i]));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the rest of a shell word, read from inside `quote`, holds anything besides quotes.
+fn has_text(rest: &[u8], mut quote: Option<u8>) -> bool {
+    for &b in rest {
+        match quote {
+            Some(q) if b == q => quote = None,
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            _ => return true,
+        }
+    }
+    false
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -739,6 +881,117 @@ mod tests {
             "Clone ssh://git@github.com/acme/web into the sandbox",
             "Open http://localhost:8080/admin after the build",
             "Open http://localhost:8080?next=home@top after the build",
+        ] {
+            assert_eq!(redact(text), text);
+        }
+    }
+
+    #[test]
+    fn redacts_the_password_given_to_curl() {
+        for (text, want) in [
+            (
+                "Add a health check with curl -u admin:hunter2 http://localhost:8080/health",
+                "Add a health check with curl -u admin:[redacted] http://localhost:8080/health",
+            ),
+            (
+                "Check the registry with curl --user ci:s3cretpw https://registry.example.com/v2/",
+                "Check the registry with curl --user ci:[redacted] https://registry.example.com/v2/",
+            ),
+            (
+                "curl --user=ci:s3cretpw https://registry.example.com/v2/",
+                "curl --user=ci:[redacted] https://registry.example.com/v2/",
+            ),
+            (
+                "curl -s -u 'admin:hunter two' https://api.example.com/",
+                "curl -s -u 'admin:[redacted]' https://api.example.com/",
+            ),
+            (
+                r#"curl "https://api.example.com/?a=1&b=2" -u admin:hunter2"#,
+                r#"curl "https://api.example.com/?a=1&b=2" -u admin:[redacted]"#,
+            ),
+            (
+                r#"curl.exe -u "admin:hunter2" https://api.example.com/"#,
+                r#"curl.exe -u "admin:[redacted]" https://api.example.com/"#,
+            ),
+            // An escaped quote inside double quotes is part of the password.
+            (
+                r#"curl -u "admin:pa\"ss" https://x/"#,
+                r#"curl -u "admin:[redacted]" https://x/"#,
+            ),
+            (
+                r#"curl --user="admin:pa\"ss" https://x/"#,
+                r#"curl --user="admin:[redacted]" https://x/"#,
+            ),
+            // One shell word made of unquoted and quoted parts: all of it after the `:` goes.
+            (
+                "curl -u admin:'two words' https://x/",
+                "curl -u admin:[redacted] https://x/",
+            ),
+            // A separator after the password stays, and one inside quotes does not end curl.
+            (
+                "curl -u admin:pw; echo ready",
+                "curl -u admin:[redacted]; echo ready",
+            ),
+            (
+                "curl -d 'a;b|c' -u admin:pw https://x/",
+                "curl -d 'a;b|c' -u admin:[redacted] https://x/",
+            ),
+            // An unquoted backslash escapes the next character, so `\ ` is in the word and
+            // `\;` or `\|` does not end the command.
+            (
+                r"curl -u admin:'two'\ words https://x/",
+                "curl -u admin:[redacted] https://x/",
+            ),
+            (
+                r"curl -u 'admin:'\ pw https://x/",
+                "curl -u 'admin:[redacted]' https://x/",
+            ),
+            (
+                r"curl -u admin\:pw https://x/",
+                r"curl -u admin\:[redacted] https://x/",
+            ),
+            (
+                r"curl -H a\;b -u admin:pw https://x/",
+                r"curl -H a\;b -u admin:[redacted] https://x/",
+            ),
+            (
+                r"curl -H a\|b -u admin:pw https://x/",
+                r"curl -H a\|b -u admin:[redacted] https://x/",
+            ),
+            // In double quotes `\:` is a backslash and the `:`, which still splits.
+            (
+                r#"curl -u "admin\:pw" https://x/"#,
+                r#"curl -u "admin\:[redacted]" https://x/"#,
+            ),
+            (
+                "curl -u admin:''pw https://x/",
+                "curl -u admin:[redacted] https://x/",
+            ),
+            // An apostrophe does not pair with a real quote and hide the `;` inside it.
+            (
+                "Note it's curl -H 'a;b' -u admin:pw https://x/",
+                "Note it's curl -H 'a;b' -u admin:[redacted] https://x/",
+            ),
+        ] {
+            assert_eq!(redact(text), want, "{text}");
+        }
+        for text in [
+            "Add a health check with curl -u admin http://localhost:8080/health",
+            "Dedupe the list with sort -u file before the import",
+            "Run docker run -u 1000:1000 alpine to check the owner",
+            "curl https://example.com/ | sort -u a:b",
+            // `&&` and `||` end the curl command too.
+            "curl https://example.com/ && docker run -u 1000:1000 alpine",
+            "curl https://example.com/ || docker run -u 1000:1000 alpine",
+            "curl https://example.com/ & docker run -u 1000:1000 alpine",
+            "Don't curl https://example.com/ && docker run -u 1000:1000 alpine",
+            // An empty quoted password has curl ask for it.
+            "curl -u admin:'' https://x/",
+            // `\\` is one backslash, so the `;` after it ends the command.
+            r"curl -H a\\;echo -u admin:pw",
+            // The apostrophes in `Don't` and `it's` are not quotes.
+            "Don't use curl; it's better to run docker run -u 1000:1000 alpine",
+            "Don't use curl; it's 'better' to run docker run -u 1000:1000 alpine",
         ] {
             assert_eq!(redact(text), text);
         }
