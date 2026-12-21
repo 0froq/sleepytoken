@@ -255,8 +255,8 @@ pub fn redact(text: &str) -> String {
 }
 
 /// Where the shell command at the end of `text` starts: after the last `;`, `|`, `||`, `&&` or
-/// line break outside quotes. A lone `&`, as in a URL's `?a=1&b=2`, does not end a command, nor
-/// does an escaped `\;` or `\|`. A quote with no closing quote on its line is not a quote, and
+/// line break outside quotes, or a lone `&` with spaces around it. The `&` in a URL's `?a=1&b=2`
+/// does not end a command, nor does an escaped `\;` or `\|`. A quote with no closing quote on its line is not a quote, and
 /// an apostrophe like the ones in `Don't use curl; it's ...` does not start one.
 fn command_start(text: &str) -> usize {
     let bytes = text.as_bytes();
@@ -287,6 +287,11 @@ fn command_start(text: &str) -> usize {
                 b';' | b'|' | b'\n' => start = i + 1,
                 b'&' if bytes.get(i + 1) == Some(&b'&') => {
                     i += 1;
+                    start = i + 1;
+                }
+                b'&' if text[..i].ends_with([' ', '\t'])
+                    && text[i + 1..].starts_with([' ', '\t']) =>
+                {
                     start = i + 1;
                 }
                 _ => {}
@@ -787,6 +792,7 @@ mod tests {
             // `&&` and `||` end the curl command too.
             "curl https://example.com/ && docker run -u 1000:1000 alpine",
             "curl https://example.com/ || docker run -u 1000:1000 alpine",
+            "curl https://example.com/ & docker run -u 1000:1000 alpine",
             "Don't curl https://example.com/ && docker run -u 1000:1000 alpine",
             // An empty quoted password has curl ask for it.
             "curl -u admin:'' https://x/",
