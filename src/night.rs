@@ -711,16 +711,13 @@ fn save(night: &Path, tasks: &[Task]) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PeerAvailability {
-    Available,
-    None,
-}
-
-fn choose(tasks: &[Task], me: &str, peers: PeerAvailability) -> Option<usize> {
+fn choose(tasks: &[Task], me: &str, ready_peers: &[&str]) -> Option<usize> {
     let open = |t: &&Task| {
-        t.status == Status::Pending
-            && !(peers == PeerAvailability::Available && t.limited_by.iter().any(|a| a == me))
+        let should_yield = t.limited_by.iter().any(|a| a == me)
+            && ready_peers
+                .iter()
+                .any(|peer| !t.limited_by.iter().any(|a| a == peer));
+        t.status == Status::Pending && !should_yield
     };
     let mine = tasks
         .iter()
@@ -779,6 +776,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         if let Some(until) = blocked {
             if until > now {
                 if until >= sched.wake {
+                    lock().agents[i].retired = true;
                     log.emit(
                         "idle",
                         me,
@@ -800,17 +798,14 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         let picked = {
             let mut s = lock();
             let now = Local::now();
-            let others_ready = s
+            let ready_peers: Vec<&str> = s
                 .agents
                 .iter()
                 .enumerate()
-                .any(|(j, a)| j != i && !a.retired && a.blocked_until.is_none_or(|u| u <= now));
-            let peers = if others_ready {
-                PeerAvailability::Available
-            } else {
-                PeerAvailability::None
-            };
-            match choose(&s.tasks, me, peers) {
+                .filter(|(j, a)| *j != i && !a.retired && a.blocked_until.is_none_or(|u| u <= now))
+                .map(|(_, a)| a.agent.name.as_str())
+                .collect();
+            match choose(&s.tasks, me, &ready_peers) {
                 Some(idx) => {
                     s.tasks[idx].status = Status::Running;
                     Some((idx, s.tasks[idx].clone()))
@@ -894,8 +889,21 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 continue;
             }
             let busy = {
-                let s = lock();
-                s.refilling || s.tasks.iter().any(|t| t.status == Status::Running)
+                let mut s = lock();
+                let other_active = s
+                    .agents
+                    .iter()
+                    .enumerate()
+                    .any(|(j, a)| j != i && !a.retired);
+                let waiting_on_peers =
+                    other_active && s.tasks.iter().any(|t| t.status == Status::Pending);
+                let busy = s.refilling
+                    || s.tasks.iter().any(|t| t.status == Status::Running)
+                    || waiting_on_peers;
+                if !busy {
+                    s.agents[i].retired = true;
+                }
+                busy
             };
             if busy {
                 sleep_until((Local::now() + chrono::Duration::seconds(5)).min(sched.wake));
@@ -1240,27 +1248,18 @@ mod tests {
             task("b", Status::Pending, Some("codex"), 2),
             task("c", Status::Running, Some("claude"), 1),
         ];
-        assert_eq!(choose(&list, "codex", PeerAvailability::Available), Some(1));
-        assert_eq!(
-            choose(&list, "claude", PeerAvailability::Available),
-            Some(0)
-        );
+        assert_eq!(choose(&list, "codex", &["claude"]), Some(1));
+        assert_eq!(choose(&list, "claude", &["codex"]), Some(0));
         let mut limited = list.clone();
         limited[1].limited_by = vec!["codex".into()];
-        assert_eq!(
-            choose(&limited, "codex", PeerAvailability::Available),
-            Some(0)
-        );
-        assert_eq!(
-            choose(&limited[1..], "codex", PeerAvailability::Available),
-            None
-        );
-        assert_eq!(
-            choose(&limited[1..], "codex", PeerAvailability::None),
-            Some(0)
-        );
+        assert_eq!(choose(&limited, "codex", &["claude"]), Some(0));
+        assert_eq!(choose(&limited[1..], "codex", &["claude"]), None);
+        assert_eq!(choose(&limited[1..], "codex", &[]), Some(0));
+        // When every ready peer also hit a limit on this task, do not yield it forever.
+        limited[1].limited_by = vec!["codex".into(), "claude".into()];
+        assert_eq!(choose(&limited[1..], "codex", &["claude"]), Some(0));
         let none = vec![task("x", Status::Done, None, 1)];
-        assert_eq!(choose(&none, "claude", PeerAvailability::Available), None);
+        assert_eq!(choose(&none, "claude", &["codex"]), None);
     }
 
     #[test]
