@@ -484,6 +484,28 @@ pub fn clean_text(text: &str) -> String {
     trimmed.chars().take(3000).collect()
 }
 
+fn find_open_tag_end(tail: &str) -> Option<(usize, bool)> {
+    let mut quote: Option<char> = None;
+    for (idx, ch) in tail.char_indices() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => quote = Some(ch),
+            '<' => return None,
+            '>' => {
+                let self_closing = tail[..idx].trim_end().ends_with('/');
+                return Some((idx, self_closing));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn strip_tagged_blocks(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -500,18 +522,24 @@ pub fn strip_tagged_blocks(text: &str) -> String {
         }
         let name = &after[..name_end];
         let tail = &after[name_end..];
-        if let Some(stripped) = tail.strip_prefix("/>") {
-            rest = stripped;
-            continue;
-        }
-        if !tail.starts_with(['>', ' ', '\n']) {
+        if !tail.starts_with(['>', ' ', '\n', '/']) {
             out.push('<');
             rest = after;
             continue;
         }
+        let Some((open_end, self_closing)) = find_open_tag_end(tail) else {
+            out.push('<');
+            rest = after;
+            continue;
+        };
+        let body = &tail[open_end + 1..];
+        if self_closing {
+            rest = body;
+            continue;
+        }
         let close = format!("</{name}>");
-        match after.find(&close) {
-            Some(end) => rest = &after[end + close.len()..],
+        match body.find(&close) {
+            Some(end) => rest = &body[end + close.len()..],
             None => {
                 out.push('<');
                 rest = after;
@@ -533,6 +561,16 @@ mod tests {
         assert_eq!(
             strip_tagged_blocks("<command-name>/clear</command-name>"),
             ""
+        );
+        assert_eq!(
+            strip_tagged_blocks(
+                "<item id=\"1\" />Please refactor the auth module<item id=\"2\">meta</item>"
+            ),
+            "Please refactor the auth module"
+        );
+        assert_eq!(
+            strip_tagged_blocks("fix sort when a <b and render <b>bold</b>"),
+            "fix sort when a <b and render "
         );
         let a = "make parse_line return Option<String> from parse_line";
         assert_eq!(strip_tagged_blocks(a), a);
