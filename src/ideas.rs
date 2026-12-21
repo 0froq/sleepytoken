@@ -262,6 +262,15 @@ fn starts_a_sentence(matched: &str, after: &str) -> bool {
         && word.bytes().all(|b| b.is_ascii_lowercase())
         && next.len() < after.len()
         && next.starts_with(|c: char| c.is_alphabetic())
+        && !names_a_value(next)
+}
+
+/// Whether `text` starts with a name and its `:` or `=`, like `token: x` or `pwd=x`: the next
+/// secret, not the next word of a sentence.
+fn names_a_value(text: &str) -> bool {
+    text.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+        .trim_start_matches([' ', '\t'])
+        .starts_with([':', '='])
 }
 
 /// Common words that say nothing about what an idea is: `Write tests for the parser` and
@@ -555,6 +564,15 @@ mod tests {
         ] {
             assert_eq!(redact(kept), kept);
         }
+        // Nor is the name of the next secret.
+        assert_eq!(
+            redact("password: pw token: abc123def"),
+            "[redacted] [redacted]"
+        );
+        assert_eq!(
+            redact("password: pw pwd=abc123def"),
+            "[redacted] [redacted]"
+        );
         // A key an earlier pattern hid is not the next word of a sentence: the word before it
         // may be the password.
         assert_eq!(
