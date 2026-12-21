@@ -121,11 +121,16 @@ fn guess_note(line: &str) -> Option<String> {
     if unmarked.len() < after.len() && unmarked.starts_with(|c: char| c.is_alphanumeric()) {
         return None;
     }
-    let note = unmarked
+    let trimmed = unmarked
         .trim_start_matches(|c: char| {
-            [',', ':', ';', '.', '-', '\u{2013}', '\u{2014}', '('].contains(&c) || c.is_whitespace()
+            [',', ':', ';', '.', '-', '\u{2013}', '\u{2014}'].contains(&c) || c.is_whitespace()
         })
-        .trim_end_matches(|c: char| [')', '*', '_'].contains(&c) || c.is_whitespace());
+        .trim_end_matches(|c: char| ['*', '_'].contains(&c) || c.is_whitespace());
+    let note = if let Some(inner) = trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        inner.trim()
+    } else {
+        trimmed
+    };
     Some(note.to_string())
 }
 
@@ -133,20 +138,25 @@ fn guess_note(line: &str) -> Option<String> {
 pub(crate) fn guesses(grill: &str) -> Vec<(Option<String>, String)> {
     let mut found = Vec::new();
     let mut question = None;
-    // The open fence's marker: a ``` block ends at ```, a ~~~ block at ~~~.
-    let mut fence: Option<&str> = None;
+    // The open fence's (marker char, run length): a 4-backtick block only ends at 4+ backticks
+    // with nothing but whitespace after them, and inline ```code``` never opens a fence.
+    let mut fence: Option<(char, usize)> = None;
     for line in grill.lines() {
         let trimmed = line.trim_start();
-        if let Some(marker) = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(m)) {
-            match fence {
-                None => fence = Some(marker),
-                Some(open) if open == marker => fence = None,
-                Some(_) => {}
+        if let Some((open_ch, open_width)) = fence {
+            let run = trimmed.chars().take_while(|&c| c == open_ch).count();
+            if run >= open_width && trimmed[run..].trim().is_empty() {
+                fence = None;
             }
             continue;
         }
-        if fence.is_some() {
-            continue;
+        if let Some(first) = trimmed.chars().next().filter(|&c| c == '`' || c == '~') {
+            let run = trimmed.chars().take_while(|&c| c == first).count();
+            let rest = &trimmed[run..];
+            if run >= 3 && (first == '~' || !rest.contains('`')) {
+                fence = Some((first, run));
+                continue;
+            }
         }
         // A `Source:` line can end in a question of its own (`Source: guess, which stack?`):
         // it is still the source of the answer above, not the next question.
@@ -947,5 +957,38 @@ mod tests {
         let url = format!("http://{addr}/missing");
         assert!(!notify("2 done, 0 in progress", Some(&url)));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn guesses_keep_trailing_parens_and_respect_fence_width() {
+        let grill = concat!(
+            "1. Which stack?\n",
+            "Rust.\n",
+            "Source: guess, ask which stack (Rust or Go)\n",
+            "\n",
+            "````markdown\n",
+            "```\n",
+            "Source: guess, example inside outer fence\n",
+            "```\n",
+            "````\n",
+            "\n",
+            "```inline``` text\n",
+            "2. Which DB?\n",
+            "SQLite.\n",
+            "Source: guess (confirm SQLite vs Postgres)\n",
+        );
+        assert_eq!(
+            guesses(grill),
+            vec![
+                (
+                    Some("Which stack?".into()),
+                    "ask which stack (Rust or Go)".into()
+                ),
+                (
+                    Some("Which DB?".into()),
+                    "confirm SQLite vs Postgres".into()
+                ),
+            ]
+        );
     }
 }
