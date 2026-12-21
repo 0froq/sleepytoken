@@ -410,19 +410,77 @@ fn title_and_body(title: &str, body: &str) -> String {
 }
 
 /// `text` without its `<!-- ... -->` comments, which may span lines. A comment never closed runs
-/// to the end, as in Markdown. (Not `sources::outside_comments`: it also drops `%% ... %%`, which
-/// is plain text in an issue.)
+/// to the end, as in Markdown. Code spans and fenced code blocks are left alone so mentioning
+/// `` `<!--` `` in an issue does not truncate the rest of the body.
 fn without_html_comments(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("<!--") {
-        out.push_str(&rest[..at]);
-        match rest[at + 4..].find("-->") {
-            Some(end) => rest = &rest[at + 4 + end + 3..],
-            None => return out,
+    let mut out = String::with_capacity(text.len());
+    let mut in_comment = false;
+    let mut fence: Option<(char, usize)> = None;
+
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if !in_comment {
+            if let Some((ch, width)) = fence {
+                out.push_str(line);
+                let run = trimmed.chars().take_while(|&c| c == ch).count();
+                if run >= width && trimmed[run..].trim().is_empty() {
+                    fence = None;
+                }
+                continue;
+            }
+            if let Some(first) = trimmed.chars().next().filter(|&c| c == '`' || c == '~') {
+                let run = trimmed.chars().take_while(|&c| c == first).count();
+                let rest = &trimmed[run..];
+                if run >= 3 && (first == '~' || !rest.contains('`')) {
+                    fence = Some((first, run));
+                    out.push_str(line);
+                    continue;
+                }
+            }
+        }
+
+        let mut rest = line;
+        while !rest.is_empty() {
+            if in_comment {
+                if let Some(end) = rest.find("-->") {
+                    rest = &rest[end + 3..];
+                    in_comment = false;
+                } else {
+                    rest = "";
+                }
+                continue;
+            }
+            if rest.starts_with("<!--") {
+                in_comment = true;
+                rest = &rest[4..];
+                continue;
+            }
+            if rest.starts_with('`') {
+                let ticks = rest.bytes().take_while(|&b| b == b'`').count();
+                let mut pos = ticks;
+                let mut closed = None;
+                while pos < rest.len() {
+                    if rest.as_bytes()[pos] == b'`' {
+                        let run = rest[pos..].bytes().take_while(|&b| b == b'`').count();
+                        if run == ticks {
+                            closed = Some(pos + run);
+                            break;
+                        }
+                        pos += run;
+                    } else {
+                        pos += rest[pos..].chars().next().map_or(1, char::len_utf8);
+                    }
+                }
+                let end = closed.unwrap_or(ticks);
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+            }
+            let ch = rest.chars().next().map_or(1, char::len_utf8);
+            out.push_str(&rest[..ch]);
+            rest = &rest[ch..];
         }
     }
-    out.push_str(rest);
     out
 }
 
@@ -650,6 +708,20 @@ mod tests {
         assert_eq!(
             title_and_body("Login hangs", "<!-- never closed"),
             "Login hangs"
+        );
+        assert_eq!(
+            title_and_body(
+                "Handle unclosed HTML comments",
+                "Parser fails when a line contains `<!--` without a closing tag.\nAdd a regression test."
+            ),
+            "Handle unclosed HTML comments. Parser fails when a line contains `<!--` without a closing tag. Add a regression test."
+        );
+        assert_eq!(
+            title_and_body(
+                "Preserve fenced code",
+                "```html\n<!-- example -->\n```\nKeep this line."
+            ),
+            "Preserve fenced code. ```html <!-- example --> ``` Keep this line."
         );
     }
 
