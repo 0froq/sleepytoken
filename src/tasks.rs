@@ -685,8 +685,13 @@ fn git_dir(worktree: &Path) -> Option<PathBuf> {
             .arg(worktree)
             .args(["rev-parse", "--git-common-dir"]),
         Duration::from_secs(10),
-    )?;
-    let p = PathBuf::from(out.stdout.trim());
+    )
+    .filter(|o| o.ok)?;
+    let raw = out.stdout.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let p = PathBuf::from(raw);
     Some(if p.is_absolute() { p } else { worktree.join(p) })
 }
 
@@ -1333,5 +1338,12 @@ mod tests {
         );
         let own_notes = std::fs::read_to_string(t.state_file("NOTES.md")).unwrap();
         assert!(own_notes.contains("codex stopped: it hit its limit"));
+    }
+
+    #[test]
+    fn git_dir_returns_none_when_git_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(".git"), "gitdir: /nonexistent/path\n").unwrap();
+        assert_eq!(git_dir(tmp.path()), None);
     }
 }
