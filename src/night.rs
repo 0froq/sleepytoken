@@ -612,7 +612,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         let order = picker_order(&states, opts.picker.as_deref());
         let mut picked = false;
         for i in order {
-            if runner::stopped() {
+            if runner::stopped() || Local::now() >= sched.wake {
                 break;
             }
             if states[i].blocked_until.is_some()
