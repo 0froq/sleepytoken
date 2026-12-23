@@ -1026,3 +1026,292 @@ fn ctrl_c_while_picking_stops_the_picker_and_keeps_the_pins() {
         "{stdout}"
     );
 }
+
+#[cfg(unix)]
+fn write_stop_script(path: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, body).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_condition_before_the_night_keeps_the_agent_from_starting() {
+    let (_tmp, root, config) = setup();
+    let marker = root.join("stopped-ran");
+    let agent_script = root.join("stopped.sh");
+    std::fs::write(
+        &agent_script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_stop_script(&bin.join("stop.sh"), "#!/bin/sh\necho '{\"stop\": true}'\n");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[stops.go]\ncommand = [\"~/bin/stop.sh\"]\n[agents.stopped]\ncommand = {}\nstop = \"go\"\n",
+            agent_cmd(&agent_script)
+        ),
+    )
+    .unwrap();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .env("HOME", &root)
+        .args([
+            "run",
+            "tiny stop test",
+            "--for",
+            "1m",
+            "--agents",
+            "stopped",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !marker.exists(),
+        "the agent ran although its stop condition said stop\n{stdout}"
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let events = std::fs::read_to_string(night.join("events.jsonl")).unwrap();
+    assert!(
+        events.contains(r#""kind":"idle","agent":"stopped""#),
+        "{events}"
+    );
+    assert!(
+        events.contains(r#"stop condition \"go\" asked to stop"#),
+        "{events}"
+    );
+    let report = std::fs::read_to_string(night.join("REPORT.md")).unwrap();
+    assert!(
+        report.contains(r#"stopped by stop condition "go""#),
+        "{report}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_stop_condition_stops_the_agent_and_logs_why() {
+    let (_tmp, root, config) = setup();
+    let marker = root.join("failed-stop-ran");
+    let agent_script = root.join("stopped.sh");
+    std::fs::write(
+        &agent_script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    let stop = root.join("bad-stop.sh");
+    write_stop_script(&stop, "#!/bin/sh\necho not-json\n");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[stops.go]\ncommand = [\"sh\", {}]\n[agents.stopped]\ncommand = {}\nstop = \"go\"\n",
+            toml_str(&stop),
+            agent_cmd(&agent_script)
+        ),
+    )
+    .unwrap();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "tiny stop failure test",
+            "--for",
+            "1m",
+            "--agents",
+            "stopped",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !marker.exists(),
+        "the agent ran after its stop command failed"
+    );
+    assert!(
+        stdout.contains(r#"stop condition "go" failed: invalid JSON"#),
+        "{stdout}"
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let events = std::fs::read_to_string(night.join("events.jsonl")).unwrap();
+    assert!(
+        events.contains(r#""kind":"fail","agent":"stopped""#),
+        "{events}"
+    );
+    let report = std::fs::read_to_string(night.join("REPORT.md")).unwrap();
+    assert!(report.contains("stop condition \"go\" failed"), "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_condition_recheck_time_lets_the_agent_resume() {
+    let (_tmp, root, config) = setup();
+    let count = root.join("stop-count");
+    let recheck = chrono::Local::now() + chrono::Duration::seconds(3);
+    let stop = root.join("recheck-stop.sh");
+    write_stop_script(
+        &stop,
+        &format!(
+            "#!/bin/sh\nn=$(cat '{}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '{}'\nif [ \"$n\" -eq 1 ]; then echo '{{\"stop\": true, \"recheck_at\": \"{}\"}}'; else echo '{{\"stop\": false}}'; fi\n",
+            count.display(),
+            count.display(),
+            recheck.to_rfc3339()
+        ),
+    );
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[stops.go]\ncommand = [\"sh\", {}]\n[agents.stopped]\ncommand = {}\nstop = \"go\"\n",
+            toml_str(&stop),
+            agent_cmd(&root.join("steady.sh"))
+        ),
+    )
+    .unwrap();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "tiny recheck test",
+            "--for",
+            "1m",
+            "--agents",
+            "stopped",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(&count)
+            .unwrap()
+            .trim()
+            .parse::<u32>()
+            .unwrap()
+            >= 2
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tasks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(night.join("tasks.json")).unwrap()).unwrap();
+    assert_eq!(tasks[0]["status"], "done", "{stdout}");
+    let events = std::fs::read_to_string(night.join("events.jsonl")).unwrap();
+    assert!(
+        events.contains(r#"rechecking stop condition \"go\""#),
+        "{events}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_condition_before_the_next_task_retires_the_agent() {
+    let (_tmp, root, config) = setup();
+    let count = root.join("next-task-count");
+    let stop = root.join("next-stop.sh");
+    write_stop_script(
+        &stop,
+        &format!(
+            "#!/bin/sh\nn=$(cat '{}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '{}'\nif [ \"$n\" -ge 4 ]; then echo '{{\"stop\": true}}'; else echo '{{\"stop\": false}}'; fi\n",
+            count.display(),
+            count.display()
+        ),
+    );
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[stops.go]\ncommand = [\"sh\", {}]\n[agents.stopped]\ncommand = {}\nstop = \"go\"\n",
+            toml_str(&stop),
+            agent_cmd(&root.join("steady.sh"))
+        ),
+    )
+    .unwrap();
+    let pin = sleepytoken(&root, &config)
+        .args(["pin", "the second task waits"])
+        .output()
+        .unwrap();
+    assert!(pin.status.success());
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "the first task runs",
+            "--for",
+            "1m",
+            "--agents",
+            "stopped",
+            "--max-tasks",
+            "2",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let tasks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(night.join("tasks.json")).unwrap()).unwrap();
+    let tasks = tasks.as_array().unwrap();
+    assert_eq!(tasks.len(), 2, "{stdout}");
+    assert_eq!(tasks[0]["status"], "done", "{stdout}");
+    assert_eq!(tasks[1]["status"], "pending", "{stdout}");
+    let events = std::fs::read_to_string(night.join("events.jsonl")).unwrap();
+    assert!(
+        events.contains(r#"stop condition \"go\" asked to stop"#),
+        "{events}"
+    );
+}

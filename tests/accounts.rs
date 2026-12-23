@@ -118,3 +118,52 @@ fn status_lists_an_account_on_a_shared_folder_only_as_a_problem() {
     assert!(stdout.contains("\"name\": \"a\""), "{stdout}");
     assert!(!stdout.contains("\"name\": \"b\""), "{stdout}");
 }
+
+#[test]
+fn a_stop_condition_typo_is_a_config_error_and_a_known_one_is_shown() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[stops.go]\ncommand = [\"true\"]\n[agents.pi]\ncommand = [\"true\"]\nstop = \"typo\"\n",
+    )
+    .unwrap();
+    for args in [
+        &["config"][..],
+        &["run", "--dry-run", "--for", "1h", "--agents", "pi"][..],
+    ] {
+        let output = run(root.path(), &config, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("[agents.pi] stop = \"typo\" names no [stops.typo] (defined: go)"),
+            "{args:?}: {stderr}"
+        );
+    }
+
+    std::fs::write(
+        &config,
+        "[stops.go]\ncommand = [\"true\"]\n[agents.pi]\ncommand = [\"true\"]\nstop = \"go\"\n",
+    )
+    .unwrap();
+    let output = run(root.path(), &config, &["config"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("stop go"), "{stdout}");
+}
+
+#[test]
+fn a_stop_condition_without_a_command_is_a_config_error() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    std::fs::write(&config, "[stops.go]\n").unwrap();
+    for args in [&["config"][..], &["run", "--dry-run", "--for", "1h"][..]] {
+        let output = run(root.path(), &config, args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("[stops.go] command must name a program"),
+            "{args:?}: {stderr}"
+        );
+    }
+}

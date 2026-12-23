@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crate::config::{AgentOverride, Config};
+use crate::config::{AgentOverride, Config, StopCondition};
+use crate::stop::Stop;
 use crate::util;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub struct Agent {
     pub usage: UsageKind,
     pub reserve_percent: Option<f64>,
     pub daily_requests: Option<u64>,
+    /// A named `[stops.<name>]` command checked before the night, before each task and mid-run.
+    pub stop: Option<Stop>,
     pub path: Option<PathBuf>,
     /// The built-in agent this one is made from with `like` in the config, so it runs the same
     /// command, with the same safety list, and reads usage the same way.
@@ -315,7 +318,7 @@ pub fn with_disabled(cfg: &Config) -> Vec<Agent> {
             }
         }
         match out.iter_mut().find(|a| &a.name == name) {
-            Some(agent) => apply(agent, over),
+            Some(agent) => apply(agent, over, &cfg.stops),
             None => {
                 let mut agent = Agent {
                     name: name.clone(),
@@ -325,11 +328,12 @@ pub fn with_disabled(cfg: &Config) -> Vec<Agent> {
                     usage: UsageKind::None,
                     reserve_percent: None,
                     daily_requests: None,
+                    stop: None,
                     path: None,
                     like: None,
                     env: Vec::new(),
                 };
-                apply(&mut agent, over);
+                apply(&mut agent, over, &cfg.stops);
                 if !agent.command.is_empty() {
                     out.push(agent);
                 }
@@ -368,6 +372,7 @@ fn make(b: &Builtin, name: &str, home: Option<&Home>) -> Agent {
         usage: b.usage,
         reserve_percent: None,
         daily_requests: None,
+        stop: None,
         path: None,
         like: home.map(|h| h.base.to_string()),
         env: home
@@ -608,7 +613,11 @@ fn command_path_in(bin: &str, base: &Path) -> Option<PathBuf> {
     (path.is_file() && util::is_executable(&path)).then_some(path)
 }
 
-fn apply(agent: &mut Agent, over: &AgentOverride) {
+fn apply(
+    agent: &mut Agent,
+    over: &AgentOverride,
+    stops: &std::collections::BTreeMap<String, StopCondition>,
+) {
     // `command = []` names nothing to run: a built-in agent keeps its own command.
     if let Some(cmd) = over.command.as_ref().filter(|cmd| !cmd.is_empty()) {
         agent.command = cmd.clone();
@@ -635,6 +644,11 @@ fn apply(agent: &mut Agent, over: &AgentOverride) {
     }
     if let Some(limit) = over.daily_requests {
         agent.daily_requests = (limit > 0).then_some(limit);
+    }
+    if let Some(name) = over.stop.as_deref()
+        && let Some(condition) = stops.get(name)
+    {
+        agent.stop = Some(Stop::resolve(name, condition));
     }
 }
 
@@ -1458,5 +1472,34 @@ command = ["/bin/echo"]
             assert_eq!(work.env[0].1, dir);
             assert_eq!(work.sessions[0].dir, format!("{dir}/projects"));
         }
+    }
+
+    #[test]
+    fn agents_share_a_named_stop_condition_with_tilde_expanded() {
+        let cfg = cfg_from(
+            r#"
+[stops.go]
+command = ["python3", "~/.sleepytoken/stop.py"]
+[agents.pi]
+command = ["pi", "{prompt}"]
+stop = "go"
+[agents.other]
+command = ["other", "{prompt}"]
+stop = "go"
+"#,
+        );
+        let agents = all(&cfg);
+        for name in ["pi", "other"] {
+            let stop = find(&agents, name).stop.clone().unwrap();
+            assert_eq!(stop.name, "go");
+            assert_eq!(stop.command[0], "python3");
+            assert_eq!(
+                stop.command[1],
+                util::expand("~/.sleepytoken/stop.py")
+                    .to_string_lossy()
+                    .into_owned()
+            );
+        }
+        assert!(find(&agents, "codex").stop.is_none());
     }
 }

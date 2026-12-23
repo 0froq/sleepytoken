@@ -593,6 +593,7 @@ mod tests {
             sessions: vec![],
             reserve_percent: Some(25.0),
             daily_requests: None,
+            stop: None,
         };
         let blocked = Usage {
             left_percent: Some(0.0),
@@ -627,6 +628,7 @@ mod tests {
             sessions: vec![],
             reserve_percent: None,
             daily_requests: None,
+            stop: None,
         };
         let later = Local::now() + chrono::Duration::days(3);
         let blocked = Usage {
@@ -656,6 +658,7 @@ mod tests {
             sessions: vec![],
             reserve_percent: None,
             daily_requests: None,
+            stop: None,
         };
         let weekly_only = Usage {
             weekly_left_percent: Some(60.0),
@@ -1070,6 +1073,7 @@ mod tests {
             usage: UsageKind::Gemini,
             reserve_percent: None,
             daily_requests: daily,
+            stop: None,
             path: None,
             like: None,
             env: Vec::new(),

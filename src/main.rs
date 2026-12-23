@@ -11,6 +11,7 @@ mod report;
 mod runner;
 mod schedule;
 mod sources;
+mod stop;
 mod tasks;
 mod ui;
 mod usage;
@@ -348,6 +349,7 @@ fn real_main(cli: Cli) -> Result<()> {
             }
             cfg.check_retry_minutes()?;
             cfg.check_reserves()?;
+            cfg.check_stops()?;
             cfg.check_agents()?;
             let now = Local::now();
             let until_eff = until.or_else(|| cfg.wake.clone());

@@ -945,6 +945,7 @@ mod tests {
             usage: crate::agents::UsageKind::None,
             reserve_percent: None,
             daily_requests: None,
+            stop: None,
             path: None,
             like: None,
             env: Vec::new(),

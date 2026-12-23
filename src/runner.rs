@@ -19,10 +19,15 @@ pub fn stopped() -> bool {
     STOP.load(Ordering::SeqCst)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TickAction {
     Continue,
     Stop,
+    StopCondition {
+        name: String,
+        recheck_at: Option<DateTime<Local>>,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +35,11 @@ pub enum Outcome {
     Ok,
     Limit(Option<DateTime<Local>>),
     Reserved,
+    StopCondition {
+        name: String,
+        recheck_at: Option<DateTime<Local>>,
+        error: Option<String>,
+    },
     Failed(String),
     Timeout(DateTime<Local>),
 }
@@ -94,6 +104,7 @@ pub fn invoke(
     }
     let mut last_tick = std::time::Instant::now();
     let mut reserved = false;
+    let mut stop_condition = None;
     let mut timed_out_at = None;
     let status = loop {
         match child.try_wait() {
@@ -102,13 +113,28 @@ pub fn invoke(
                 std::thread::sleep(Duration::from_millis(500));
                 if last_tick.elapsed() >= Duration::from_secs(30) {
                     last_tick = std::time::Instant::now();
-                    if tick() == TickAction::Stop {
-                        reserved = true;
-                        #[cfg(windows)]
-                        stop(&mut child, job.as_ref());
-                        #[cfg(not(windows))]
-                        stop(&mut child);
-                        break None;
+                    match tick() {
+                        TickAction::Continue => {}
+                        TickAction::Stop => {
+                            reserved = true;
+                            #[cfg(windows)]
+                            stop(&mut child, job.as_ref());
+                            #[cfg(not(windows))]
+                            stop(&mut child);
+                            break None;
+                        }
+                        TickAction::StopCondition {
+                            name,
+                            recheck_at,
+                            error,
+                        } => {
+                            stop_condition = Some((name, recheck_at, error));
+                            #[cfg(windows)]
+                            stop(&mut child, job.as_ref());
+                            #[cfg(not(windows))]
+                            stop(&mut child);
+                            break None;
+                        }
                     }
                 }
             }
@@ -133,6 +159,13 @@ pub fn invoke(
         stop(&mut child);
     }
     let Some(status) = status else {
+        if let Some((name, recheck_at, error)) = stop_condition {
+            return Outcome::StopCondition {
+                name,
+                recheck_at,
+                error,
+            };
+        }
         return if reserved {
             Outcome::Reserved
         } else {
@@ -334,6 +367,7 @@ mod unix_tests {
             env: Vec::new(),
             reserve_percent: None,
             daily_requests: None,
+            stop: None,
         };
         let outcome = invoke(
             &agent,
@@ -368,6 +402,7 @@ mod unix_tests {
             env: vec![("CLAUDE_CONFIG_DIR".into(), "/home/me/.claude-work".into())],
             reserve_percent: None,
             daily_requests: None,
+            stop: None,
         };
         let outcome = invoke(
             &agent,
@@ -539,6 +574,7 @@ mod windows_tests {
             env: Vec::new(),
             reserve_percent: None,
             daily_requests: None,
+            stop: None,
         }
     }
 
