@@ -14,6 +14,11 @@ use crate::util;
 /// How long a stop command may take before sleepytoken treats it as failed and stops the agent.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Most stdout bytes kept from a stop command. A larger reply is rejected as a failed check.
+const MAX_STDOUT: usize = 64 * 1024;
+/// Most stderr bytes kept for a failure diagnostic. The rest is drained and dropped.
+const MAX_STDERR: usize = 16 * 1024;
+
 /// A named stop condition, with `~` expanded in its arguments.
 #[derive(Debug, Clone)]
 pub struct Stop {
@@ -52,8 +57,8 @@ pub enum Check {
     Failed(String),
 }
 
-pub fn check(stop: &Stop) -> Check {
-    let out = match run(&stop.command) {
+pub fn check_with_timeout(stop: &Stop, timeout: Duration) -> Check {
+    let out = match run_with_timeout(&stop.command, timeout) {
         Ok(out) => out,
         Err(err) => return Check::Failed(err),
     };
@@ -88,10 +93,6 @@ fn parse_reply(text: &str) -> Result<(bool, Option<DateTime<Local>>), String> {
     Ok((reply.stop, recheck_at))
 }
 
-fn run(argv: &[String]) -> Result<String, String> {
-    run_with_timeout(argv, TIMEOUT)
-}
-
 #[cfg(windows)]
 type ChildTree = Option<crate::runner::job::Job>;
 #[cfg(not(windows))]
@@ -118,6 +119,28 @@ fn cleanup(child: &mut Child, _job: &ChildTree) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+fn drain(mut reader: impl Read, limit: usize) -> (Vec<u8>, bool) {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 8192];
+    let mut overflow = false;
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = limit.saturating_sub(bytes.len());
+                let take = room.min(n);
+                bytes.extend_from_slice(&buf[..take]);
+                if take < n {
+                    overflow = true;
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    (bytes, overflow)
 }
 
 fn timeout_error(timeout: Duration) -> String {
@@ -161,24 +184,20 @@ fn run_with_timeout(argv: &[String], timeout: Duration) -> Result<String, String
         return Err(format!("could not start {program}: it would not resume"));
     }
     let (tx_out, rx_out) = mpsc::channel();
-    if let Some(mut out) = child.stdout.take() {
+    if let Some(out) = child.stdout.take() {
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = out.read_to_end(&mut bytes);
-            let _ = tx_out.send(bytes);
+            let _ = tx_out.send(drain(out, MAX_STDOUT));
         });
     } else {
-        let _ = tx_out.send(Vec::new());
+        let _ = tx_out.send((Vec::new(), false));
     }
     let (tx_err, rx_err) = mpsc::channel();
-    if let Some(mut err) = child.stderr.take() {
+    if let Some(err) = child.stderr.take() {
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = err.read_to_end(&mut bytes);
-            let _ = tx_err.send(bytes);
+            let _ = tx_err.send(drain(err, MAX_STDERR));
         });
     } else {
-        let _ = tx_err.send(Vec::new());
+        let _ = tx_err.send((Vec::new(), false));
     }
     let started = Instant::now();
     let mut status = None;
@@ -218,8 +237,13 @@ fn run_with_timeout(argv: &[String], timeout: Duration) -> Result<String, String
     let Some(status) = status else {
         return Err("the command exited without a status".into());
     };
-    let stdout = String::from_utf8_lossy(&stdout_bytes.unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr_bytes.unwrap_or_default()).into_owned();
+    let (stdout_bytes, stdout_overflow) = stdout_bytes.unwrap_or_default();
+    let (stderr_bytes, _) = stderr_bytes.unwrap_or_default();
+    if stdout_overflow {
+        return Err(format!("reply exceeded {MAX_STDOUT} bytes"));
+    }
+    let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
     if !status.success() {
         let how = match status.code() {
             Some(code) => format!("exit {code}"),
@@ -300,13 +324,19 @@ mod tests {
             name: "go".into(),
             command: vec!["sh".into(), "-c".into(), "echo boom >&2; exit 3".into()],
         };
-        assert_eq!(check(&failed), Check::Failed("exit 3: boom".into()));
+        assert_eq!(
+            check_with_timeout(&failed, TIMEOUT),
+            Check::Failed("exit 3: boom".into())
+        );
 
         let missing = Stop {
             name: "go".into(),
             command: vec!["/no/such/sleepytoken-stop".into()],
         };
-        assert!(matches!(check(&missing), Check::Failed(_)));
+        assert!(matches!(
+            check_with_timeout(&missing, TIMEOUT),
+            Check::Failed(_)
+        ));
     }
 
     #[cfg(unix)]
@@ -317,6 +347,26 @@ mod tests {
             run_with_timeout(&argv, Duration::from_millis(150)),
             Err("timed out after 150ms".into())
         );
+        let slow = Stop {
+            name: "go".into(),
+            command: argv.to_vec(),
+        };
+        assert_eq!(
+            check_with_timeout(&slow, Duration::from_millis(150)),
+            Check::Failed("timed out after 150ms".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_oversized_reply_is_rejected() {
+        let script = format!(
+            "yes x | head -c {}; printf '{{\"stop\": false}}\\n'",
+            MAX_STDOUT + 1024
+        );
+        let argv = ["sh".to_string(), "-c".to_string(), script];
+        let err = run_with_timeout(&argv, Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("exceeded"), "{err}");
     }
 
     #[cfg(unix)]

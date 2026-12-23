@@ -126,6 +126,13 @@ fn stop_wait_at(
     recheck_at.filter(|at| *at > checked && *at < wake)
 }
 
+/// How long a stop check may run before its caller's deadline. The command timeout and the
+/// remaining run time both cap it, so a slow helper cannot hold an agent past wake or its run cap.
+fn stop_budget(deadline: DateTime<Local>) -> Option<Duration> {
+    let remaining = deadline.signed_duration_since(Local::now()).to_std().ok()?;
+    Some(remaining.min(stop::TIMEOUT))
+}
+
 /// One stop-condition check for an agent, updating its next-check time and turning a stop or
 /// failure into a tick action.
 fn stop_tick(
@@ -133,6 +140,7 @@ fn stop_tick(
     shared: &Mutex<Shared>,
     i: usize,
     wake: DateTime<Local>,
+    deadline: DateTime<Local>,
 ) -> TickAction {
     let now = Local::now();
     let should_check = {
@@ -142,7 +150,10 @@ fn stop_tick(
     if !should_check {
         return TickAction::Continue;
     }
-    match stop::check(stop) {
+    let Some(timeout) = stop_budget(deadline) else {
+        return TickAction::Continue;
+    };
+    match stop::check_with_timeout(stop, timeout) {
         stop::Check::Continue { recheck_at } => {
             let checked = Local::now();
             let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -400,7 +411,8 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
             && !reserved
             && let Some(condition) = state.agent.stop.clone()
         {
-            match stop::check(&condition) {
+            let timeout = stop_budget(sched.wake).unwrap_or(Duration::ZERO);
+            match stop::check_with_timeout(&condition, timeout) {
                 stop::Check::Continue { recheck_at } => {
                     let checked = Local::now();
                     state.stop_next_check = recheck_at.filter(|at| *at > checked);
@@ -965,7 +977,10 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 s.agents[i].stop_next_check.is_none_or(|at| at <= now)
             };
             if should_check {
-                match stop::check(stop) {
+                let Some(timeout) = stop_budget(sched.wake) else {
+                    break;
+                };
+                match stop::check_with_timeout(stop, timeout) {
                     stop::Check::Continue { recheck_at } => {
                         let checked = Local::now();
                         let mut s = lock();
@@ -1098,6 +1113,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                     &format!("{me} is choosing more work from your ideas"),
                 );
                 let mut pick_check = std::time::Instant::now();
+                let pick_deadline = (Local::now() + chrono::Duration::minutes(20)).min(sched.wake);
                 let mut pick_tick = || -> TickAction {
                     if pick_check.elapsed() < Duration::from_secs(60) {
                         return TickAction::Continue;
@@ -1106,7 +1122,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                     let Some(stop) = &agent.stop else {
                         return TickAction::Continue;
                     };
-                    stop_tick(stop, shared, i, sched.wake)
+                    stop_tick(stop, shared, i, sched.wake, pick_deadline)
                 };
                 let input = PickInput {
                     candidates: &candidates,
@@ -1302,7 +1318,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 if stop_action.is_none()
                     && let Some(stop) = &agent.stop
                 {
-                    let action = stop_tick(stop, shared, i, sched.wake);
+                    let action = stop_tick(stop, shared, i, sched.wake, deadline);
                     if let TickAction::StopCondition { name, error, .. } = &action {
                         low_saved = true;
                         low_reason = Some(match error {
@@ -1698,5 +1714,18 @@ mod tests {
         assert_eq!(reserve_hit(&agent, &unknown), None);
         agent.reserve_percent = None;
         assert_eq!(reserve_hit(&agent, &low), None);
+    }
+
+    #[test]
+    fn stop_budget_never_exceeds_the_deadline_or_command_timeout() {
+        let now = Local::now();
+        assert_eq!(
+            stop_budget(now + chrono::Duration::minutes(5)),
+            Some(stop::TIMEOUT)
+        );
+        let short = stop_budget(now + chrono::Duration::seconds(1)).unwrap();
+        assert!(short <= Duration::from_secs(1));
+        assert!(short > Duration::ZERO);
+        assert!(stop_budget(now - chrono::Duration::seconds(1)).is_none());
     }
 }
