@@ -1,7 +1,8 @@
 //! User-provided stop conditions: a command that prints whether an agent should stop.
 
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
@@ -71,8 +72,11 @@ struct Reply {
 }
 
 fn parse_reply(text: &str) -> Result<(bool, Option<DateTime<Local>>), String> {
-    let reply: Reply =
-        serde_json::from_str(text.trim()).map_err(|err| format!("invalid JSON: {err}"))?;
+    let text = text.trim();
+    if !text.starts_with('{') {
+        return Err("invalid JSON: expected a top-level object".into());
+    }
+    let reply: Reply = serde_json::from_str(text).map_err(|err| format!("invalid JSON: {err}"))?;
     let recheck_at = match reply.recheck_at {
         Some(raw) => {
             let at = DateTime::parse_from_rfc3339(raw.trim())
@@ -88,53 +92,134 @@ fn run(argv: &[String]) -> Result<String, String> {
     run_with_timeout(argv, TIMEOUT)
 }
 
+#[cfg(windows)]
+type ChildTree = Option<crate::runner::job::Job>;
+#[cfg(not(windows))]
+type ChildTree = ();
+
+#[cfg(windows)]
+fn cleanup(child: &mut Child, job: &ChildTree) {
+    if let Some(job) = job {
+        job.terminate();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(not(windows))]
+fn cleanup(child: &mut Child, _job: &ChildTree) {
+    #[cfg(unix)]
+    {
+        let group = child.id() as libc::pid_t;
+        // SAFETY: kill(2) with a negative pid only signals that process group.
+        unsafe {
+            libc::kill(-group, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn timeout_error(timeout: Duration) -> String {
+    let waited = if timeout.as_secs() > 0 {
+        format!("{}s", timeout.as_secs())
+    } else {
+        format!("{}ms", timeout.as_millis())
+    };
+    format!("timed out after {waited}")
+}
+
 fn run_with_timeout(argv: &[String], timeout: Duration) -> Result<String, String> {
     let Some((program, args)) = argv.split_first() else {
         return Err("the command is empty".into());
     };
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::runner::job::CREATE_SUSPENDED);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|err| format!("could not start {program}: {err}"))?;
+    #[cfg(windows)]
+    let job = crate::runner::job::Job::holding(&child);
+    #[cfg(not(windows))]
+    let job: ChildTree = ();
+    #[cfg(windows)]
+    if !crate::runner::job::resume(&child) {
+        cleanup(&mut child, &job);
+        return Err(format!("could not start {program}: it would not resume"));
+    }
+    let (tx_out, rx_out) = mpsc::channel();
+    if let Some(mut out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = out.read_to_end(&mut bytes);
+            let _ = tx_out.send(bytes);
+        });
+    } else {
+        let _ = tx_out.send(Vec::new());
+    }
+    let (tx_err, rx_err) = mpsc::channel();
+    if let Some(mut err) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = err.read_to_end(&mut bytes);
+            let _ = tx_err.send(bytes);
+        });
+    } else {
+        let _ = tx_err.send(Vec::new());
+    }
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < timeout => {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let waited = if timeout.as_secs() > 0 {
-                    format!("{}s", timeout.as_secs())
-                } else {
-                    format!("{}ms", timeout.as_millis())
-                };
-                return Err(format!("timed out after {waited}"));
-            }
-            Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("waiting for {program} failed: {err}"));
+    let mut status = None;
+    let mut stdout_bytes = None;
+    let mut stderr_bytes = None;
+    loop {
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(Some(done)) => status = Some(done),
+                Ok(None) => {}
+                Err(err) => {
+                    cleanup(&mut child, &job);
+                    return Err(format!("waiting for {program} failed: {err}"));
+                }
             }
         }
+        if stdout_bytes.is_none()
+            && let Ok(bytes) = rx_out.try_recv()
+        {
+            stdout_bytes = Some(bytes);
+        }
+        if stderr_bytes.is_none()
+            && let Ok(bytes) = rx_err.try_recv()
+        {
+            stderr_bytes = Some(bytes);
+        }
+        if status.is_some() && stdout_bytes.is_some() && stderr_bytes.is_some() {
+            break;
+        }
+        if started.elapsed() >= timeout {
+            cleanup(&mut child, &job);
+            return Err(timeout_error(timeout));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cleanup(&mut child, &job);
+    let Some(status) = status else {
+        return Err("the command exited without a status".into());
     };
-    let mut stdout = String::new();
-    if let Some(mut out) = child.stdout.take() {
-        let mut bytes = Vec::new();
-        let _ = out.read_to_end(&mut bytes);
-        stdout = String::from_utf8_lossy(&bytes).into_owned();
-    }
-    let mut stderr = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let mut bytes = Vec::new();
-        let _ = err.read_to_end(&mut bytes);
-        stderr = String::from_utf8_lossy(&bytes).into_owned();
-    }
+    let stdout = String::from_utf8_lossy(&stdout_bytes.unwrap_or_default()).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_bytes.unwrap_or_default()).into_owned();
     if !status.success() {
         let how = match status.code() {
             Some(code) => format!("exit {code}"),
@@ -167,7 +252,13 @@ mod tests {
         let (stop, recheck) =
             parse_reply("{\"stop\": true, \"recheck_at\": \"2026-12-24T09:30:00+08:00\"}").unwrap();
         assert!(stop);
-        assert_eq!(recheck.unwrap().to_rfc3339(), "2026-12-24T09:30:00+08:00");
+        assert_eq!(
+            recheck.unwrap().naive_utc(),
+            DateTime::parse_from_rfc3339("2026-12-24T09:30:00+08:00")
+                .unwrap()
+                .naive_utc()
+        );
+        assert!(parse_reply("[false, null]").is_err());
         assert!(parse_reply("{\"stop\": true, \"recheck_at\": \"tomorrow\"}").is_err());
         assert!(
             parse_reply("not json")
@@ -226,5 +317,80 @@ mod tests {
             run_with_timeout(&argv, Duration::from_millis(150)),
             Err("timed out after 150ms".into())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_larger_than_a_pipe_does_not_block_the_command() {
+        let argv = [
+            "sh".to_string(),
+            "-c".to_string(),
+            "yes x | head -c 200000 >&2; printf '{\"stop\": false}\\n'".to_string(),
+        ];
+        assert_eq!(
+            run_with_timeout(&argv, Duration::from_secs(5))
+                .unwrap()
+                .trim(),
+            r#"{"stop": false}"#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descendant_holding_stdout_still_hits_the_deadline() {
+        let argv = [
+            "sh".to_string(),
+            "-c".to_string(),
+            "sleep 5 & printf '{\"stop\": false}\\n'".to_string(),
+        ];
+        let started = Instant::now();
+        assert_eq!(
+            run_with_timeout(&argv, Duration::from_millis(200)),
+            Err("timed out after 200ms".into())
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    fn running(pid: &str) -> bool {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&out.stdout);
+        !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timed_out_command_takes_its_helper_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pidfile = tmp.path().join("helper.pid");
+        let script = format!("sleep 5 & echo $! > '{}'; wait", pidfile.display());
+        let argv = ["sh".to_string(), "-c".to_string(), script];
+        assert_eq!(
+            run_with_timeout(&argv, Duration::from_millis(200)),
+            Err("timed out after 200ms".into())
+        );
+        let pid = std::fs::read_to_string(&pidfile).unwrap();
+        let pid = pid.trim();
+        let mut gone = false;
+        for _ in 0..40 {
+            if !running(pid) {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !gone {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", pid])
+                .status();
+        }
+        assert!(gone, "the helper (pid {pid}) is still running");
     }
 }

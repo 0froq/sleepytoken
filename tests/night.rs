@@ -1179,15 +1179,13 @@ fn a_failed_stop_condition_stops_the_agent_and_logs_why() {
 fn a_stop_condition_recheck_time_lets_the_agent_resume() {
     let (_tmp, root, config) = setup();
     let count = root.join("stop-count");
-    let recheck = chrono::Local::now() + chrono::Duration::seconds(3);
     let stop = root.join("recheck-stop.sh");
     write_stop_script(
         &stop,
         &format!(
-            "#!/bin/sh\nn=$(cat '{}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '{}'\nif [ \"$n\" -eq 1 ]; then echo '{{\"stop\": true, \"recheck_at\": \"{}\"}}'; else echo '{{\"stop\": false}}'; fi\n",
+            "#!/bin/sh\nn=$(cat '{}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '{}'\nif [ \"$n\" -eq 1 ]; then\n  at=$(date -u -d '+2 seconds' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+2S +%Y-%m-%dT%H:%M:%SZ)\n  printf '{{\"stop\": true, \"recheck_at\": \"%s\"}}\\n' \"$at\"\nelse\n  printf '{{\"stop\": false}}\\n'\nfi\n",
             count.display(),
-            count.display(),
-            recheck.to_rfc3339()
+            count.display()
         ),
     );
     let text = std::fs::read_to_string(&config).unwrap();
@@ -1314,4 +1312,71 @@ fn a_stop_condition_before_the_next_task_retires_the_agent() {
         events.contains(r#"stop condition \"go\" asked to stop"#),
         "{events}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_check_that_finishes_after_wake_does_not_start_a_task() {
+    let (_tmp, root, config) = setup();
+    let count = root.join("wake-count");
+    let marker = root.join("wake-agent-ran");
+    let agent_script = root.join("wake-agent.sh");
+    std::fs::write(
+        &agent_script,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    let stop = root.join("wake-stop.sh");
+    write_stop_script(
+        &stop,
+        &format!(
+            "#!/bin/sh\nn=$(cat '{}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '{}'\nif [ \"$n\" -eq 2 ]; then sleep 3; fi\nprintf '{{\"stop\": false}}\\n'\n",
+            count.display(),
+            count.display()
+        ),
+    );
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "{text}\n[stops.go]\ncommand = [\"sh\", {}]\n[agents.stopped]\ncommand = {}\nstop = \"go\"\n",
+            toml_str(&stop),
+            agent_cmd(&agent_script)
+        ),
+    )
+    .unwrap();
+    let out_dir = root.join("nights");
+    let out = sleepytoken(&root, &config)
+        .args([
+            "run",
+            "tiny wake test",
+            "--for",
+            "2s",
+            "--agents",
+            "stopped",
+            "--max-tasks",
+            "1",
+            "--out",
+        ])
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !marker.exists(),
+        "the agent started after the stop check crossed wake\n{stdout}"
+    );
+    let night = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let events = std::fs::read_to_string(night.join("events.jsonl")).unwrap();
+    assert!(!events.contains(r#""kind":"phase""#), "{events}");
 }
