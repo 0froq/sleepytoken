@@ -133,6 +133,22 @@ fn stop_budget(deadline: DateTime<Local>) -> Option<Duration> {
     Some(remaining.min(stop::TIMEOUT))
 }
 
+/// Check a stop command within the caller's deadline. If the run budget runs out before the
+/// command's own timeout, leave deadline handling to the runner instead of treating the helper
+/// as failed and retiring the agent.
+fn check_stop_before(stop: &stop::Stop, deadline: DateTime<Local>) -> stop::Check {
+    let Some(timeout) = stop_budget(deadline) else {
+        return stop::Check::Continue { recheck_at: None };
+    };
+    match stop::check_with_timeout(stop, timeout) {
+        stop::Check::TimedOut(_) if timeout < stop::TIMEOUT => {
+            stop::Check::Continue { recheck_at: None }
+        }
+        stop::Check::TimedOut(err) => stop::Check::Failed(err),
+        other => other,
+    }
+}
+
 /// One stop-condition check for an agent, updating its next-check time and turning a stop or
 /// failure into a tick action.
 fn stop_tick(
@@ -150,10 +166,7 @@ fn stop_tick(
     if !should_check {
         return TickAction::Continue;
     }
-    let Some(timeout) = stop_budget(deadline) else {
-        return TickAction::Continue;
-    };
-    match stop::check_with_timeout(stop, timeout) {
+    match check_stop_before(stop, deadline) {
         stop::Check::Continue { recheck_at } => {
             let checked = Local::now();
             let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -169,7 +182,7 @@ fn stop_tick(
                 error: None,
             }
         }
-        stop::Check::Failed(err) => TickAction::StopCondition {
+        stop::Check::Failed(err) | stop::Check::TimedOut(err) => TickAction::StopCondition {
             name: stop.name.clone(),
             recheck_at: None,
             wait_until: None,
@@ -411,8 +424,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
             && !reserved
             && let Some(condition) = state.agent.stop.clone()
         {
-            let timeout = stop_budget(sched.wake).unwrap_or(Duration::ZERO);
-            match stop::check_with_timeout(&condition, timeout) {
+            match check_stop_before(&condition, sched.wake) {
                 stop::Check::Continue { recheck_at } => {
                     let checked = Local::now();
                     state.stop_next_check = recheck_at.filter(|at| *at > checked);
@@ -450,7 +462,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
                         stop_event = Some(("idle", msg));
                     }
                 }
-                stop::Check::Failed(err) => {
+                stop::Check::Failed(err) | stop::Check::TimedOut(err) => {
                     state.retired = true;
                     state.stop_note = Some(format!(
                         "stopped: stop condition \"{}\" failed",
@@ -977,10 +989,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 s.agents[i].stop_next_check.is_none_or(|at| at <= now)
             };
             if should_check {
-                let Some(timeout) = stop_budget(sched.wake) else {
-                    break;
-                };
-                match stop::check_with_timeout(stop, timeout) {
+                match check_stop_before(stop, sched.wake) {
                     stop::Check::Continue { recheck_at } => {
                         let checked = Local::now();
                         let mut s = lock();
@@ -1027,7 +1036,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                         log.emit("idle", me, "", &note);
                         break;
                     }
-                    stop::Check::Failed(err) => {
+                    stop::Check::Failed(err) | stop::Check::TimedOut(err) => {
                         let mut s = lock();
                         s.agents[i].retired = true;
                         s.agents[i].stop_note =
@@ -1727,5 +1736,20 @@ mod tests {
         assert!(short <= Duration::from_secs(1));
         assert!(short > Duration::ZERO);
         assert!(stop_budget(now - chrono::Duration::seconds(1)).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_check_that_runs_out_of_run_budget_is_left_to_the_runner() {
+        let stop = stop::Stop {
+            name: "go".into(),
+            command: vec!["sh".into(), "-c".into(), "sleep 5".into()],
+        };
+        let deadline = Local::now() + chrono::Duration::milliseconds(200);
+        let result = check_stop_before(&stop, deadline);
+        assert!(
+            matches!(result, stop::Check::Continue { recheck_at: None }),
+            "{result:?}"
+        );
     }
 }
