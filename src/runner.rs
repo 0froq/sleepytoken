@@ -113,7 +113,7 @@ pub fn invoke(
             Ok(Some(status)) => break Some(status),
             Ok(None) if Local::now() < deadline && !stopped() => {
                 std::thread::sleep(Duration::from_millis(500));
-                if last_tick.elapsed() >= Duration::from_secs(30) {
+                if last_tick.elapsed() >= Duration::from_secs(1) {
                     last_tick = std::time::Instant::now();
                     match tick() {
                         TickAction::Continue => {}

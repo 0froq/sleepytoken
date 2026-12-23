@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -62,6 +63,7 @@ pub enum Check {
 enum RunError {
     Failed(String),
     TimedOut(String),
+    Cancelled,
 }
 
 impl RunError {
@@ -69,15 +71,26 @@ impl RunError {
     fn message(self) -> String {
         match self {
             RunError::Failed(msg) | RunError::TimedOut(msg) => msg,
+            RunError::Cancelled => "cancelled".into(),
         }
     }
 }
 
 pub fn check_with_timeout(stop: &Stop, timeout: Duration) -> Check {
-    let out = match run_bounded(&stop.command, timeout) {
+    check_result(run_bounded(&stop.command, timeout, None))
+}
+
+/// Like [`check_with_timeout`], but stops the command when `cancel` is set.
+pub fn check_with_cancel(stop: &Stop, timeout: Duration, cancel: &AtomicBool) -> Check {
+    check_result(run_bounded(&stop.command, timeout, Some(cancel)))
+}
+
+fn check_result(result: Result<String, RunError>) -> Check {
+    let out = match result {
         Ok(out) => out,
         Err(RunError::TimedOut(err)) => return Check::TimedOut(err),
         Err(RunError::Failed(err)) => return Check::Failed(err),
+        Err(RunError::Cancelled) => return Check::Continue { recheck_at: None },
     };
     match parse_reply(&out) {
         Ok((false, recheck_at)) => Check::Continue { recheck_at },
@@ -193,14 +206,23 @@ fn timeout_error(timeout: Duration) -> String {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 fn run_with_timeout(argv: &[String], timeout: Duration) -> Result<String, String> {
-    run_bounded(argv, timeout).map_err(RunError::message)
+    run_bounded(argv, timeout, None).map_err(RunError::message)
 }
 
-fn run_bounded(argv: &[String], timeout: Duration) -> Result<String, RunError> {
+fn run_bounded(
+    argv: &[String],
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<String, RunError> {
+    let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::SeqCst));
     let Some((program, args)) = argv.split_first() else {
         return Err(RunError::Failed("the command is empty".into()));
     };
+    if cancelled() {
+        return Err(RunError::Cancelled);
+    }
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -251,6 +273,12 @@ fn run_bounded(argv: &[String], timeout: Duration) -> Result<String, RunError> {
     let mut stdout_bytes = None;
     let mut stderr_bytes = None;
     loop {
+        if cancelled() {
+            kill_tree(&mut child, &job);
+            let _ = child.kill();
+            let _ = std::thread::spawn(move || child.wait());
+            return Err(RunError::Cancelled);
+        }
         if status.is_none() {
             match child.try_wait() {
                 Ok(Some(done)) => status = Some(done),
@@ -315,6 +343,9 @@ fn run_bounded(argv: &[String], timeout: Duration) -> Result<String, RunError> {
             Some(line) => format!("{how}: {}", util::cut(line, 160)),
             None => how,
         }));
+    }
+    if std::str::from_utf8(&stdout_bytes).is_err() {
+        return Err(RunError::Failed("the reply is not valid UTF-8".into()));
     }
     // Keep stdout as printed by the command: `parse_reply` trims it.
     Ok(stdout)
@@ -415,6 +446,20 @@ mod tests {
         assert_eq!(
             check_with_timeout(&slow, Duration::from_millis(150)),
             Check::TimedOut("timed out after 150ms".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_utf8_in_an_unused_field_is_rejected() {
+        let script = "printf '{\"stop\": false, \"note\": \"\\377\"}\\n'".to_string();
+        let stop = Stop {
+            name: "go".into(),
+            command: vec!["sh".into(), "-c".into(), script],
+        };
+        assert_eq!(
+            check_with_timeout(&stop, Duration::from_secs(5)),
+            Check::Failed("the reply is not valid UTF-8".into())
         );
     }
 
