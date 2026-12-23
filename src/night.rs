@@ -157,23 +157,20 @@ fn apply_stop_result(
     i: usize,
     wake: DateTime<Local>,
     result: stop::Check,
+    checked: DateTime<Local>,
 ) -> TickAction {
     match result {
         stop::Check::Continue { recheck_at } => {
-            let checked = Local::now();
             let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
             s.agents[i].stop_next_check = recheck_at.filter(|at| *at > checked);
             TickAction::Continue
         }
-        stop::Check::Stop { recheck_at } => {
-            let checked = Local::now();
-            TickAction::StopCondition {
-                name: name.to_string(),
-                recheck_at,
-                wait_until: stop_wait_at(recheck_at, checked, wake),
-                error: None,
-            }
-        }
+        stop::Check::Stop { recheck_at } => TickAction::StopCondition {
+            name: name.to_string(),
+            recheck_at,
+            wait_until: stop_wait_at(recheck_at, checked, wake),
+            error: None,
+        },
         stop::Check::Failed(err) | stop::Check::TimedOut(err) => TickAction::StopCondition {
             name: name.to_string(),
             recheck_at: None,
@@ -183,10 +180,73 @@ fn apply_stop_result(
     }
 }
 
+/// Record a check that finished while a task or picker was ending. The task or picker keeps its
+/// normal outcome; only the agent's stop state and the failure log change here.
+#[allow(clippy::too_many_arguments)]
+fn record_stop_result(
+    st: &mut AgentState,
+    name: &str,
+    result: stop::Check,
+    checked: DateTime<Local>,
+    wake: DateTime<Local>,
+    log: &Log,
+    me: &str,
+    task: &str,
+) {
+    match result {
+        stop::Check::Continue { recheck_at } => {
+            st.stop_next_check = recheck_at.filter(|at| *at > checked);
+        }
+        stop::Check::Stop { recheck_at } => {
+            let wait = stop_wait_at(recheck_at, checked, wake);
+            if let Some(at) = wait {
+                st.stop_until = Some(at);
+                st.stop_next_check = None;
+                st.stop_note = Some(format!(
+                    "stop condition \"{name}\" asked to stop, rechecks at {}",
+                    clock(at, checked)
+                ));
+                log.emit(
+                    "idle",
+                    me,
+                    task,
+                    &format!(
+                        "stop condition \"{name}\" asked to stop · recheck at {}",
+                        clock(at, checked)
+                    ),
+                );
+            } else {
+                st.retired = true;
+                st.stop_until = None;
+                st.stop_next_check = None;
+                st.stop_note = Some(format!("stopped by stop condition \"{name}\""));
+                log.emit(
+                    "idle",
+                    me,
+                    task,
+                    &format!("stop condition \"{name}\" asked to stop"),
+                );
+            }
+        }
+        stop::Check::Failed(err) | stop::Check::TimedOut(err) => {
+            st.retired = true;
+            st.stop_until = None;
+            st.stop_next_check = None;
+            st.stop_note = Some(format!("stopped: stop condition \"{name}\" failed"));
+            log.emit(
+                "fail",
+                me,
+                task,
+                &format!("stop condition \"{name}\" failed: {err}"),
+            );
+        }
+    }
+}
+
 /// A stop command running off the runner callback, so spawn and cleanup latency cannot hold a
 /// task or picker past its deadline.
 struct PendingStop {
-    rx: mpsc::Receiver<stop::Check>,
+    rx: mpsc::Receiver<(stop::Check, DateTime<Local>)>,
     flag: Arc<AtomicBool>,
 }
 
@@ -204,18 +264,31 @@ impl PendingStop {
                 }
                 other => other,
             };
-            let _ = tx.send(result);
+            let checked = Local::now();
+            let _ = tx.send((result, checked));
         });
         PendingStop { rx, flag }
     }
 
-    fn poll(&self) -> Option<stop::Check> {
+    fn poll(&self) -> Option<(stop::Check, DateTime<Local>)> {
         self.rx.try_recv().ok()
     }
 
     fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);
     }
+}
+
+/// Take a result that finished before teardown, or cancel a check still in progress.
+fn finish_pending_stop(
+    pending: &mut Option<PendingStop>,
+) -> Option<(stop::Check, DateTime<Local>)> {
+    let active = pending.take()?;
+    if let Some(result) = active.poll() {
+        return Some(result);
+    }
+    active.cancel();
+    active.poll()
 }
 
 pub use crate::tasks::{queue_path, take_queue};
@@ -1153,12 +1226,12 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 let pick_deadline = (Local::now() + chrono::Duration::minutes(20)).min(sched.wake);
                 let mut pending: Option<PendingStop> = None;
                 let mut pick_tick = || -> TickAction {
-                    if let Some(result) = pending.as_ref().and_then(PendingStop::poll) {
+                    if let Some((result, checked)) = pending.as_ref().and_then(PendingStop::poll) {
                         pending = None;
                         return match &agent.stop {
-                            Some(stop) => {
-                                apply_stop_result(&stop.name, shared, i, sched.wake, result)
-                            }
+                            Some(stop) => apply_stop_result(
+                                &stop.name, shared, i, sched.wake, result, checked,
+                            ),
                             None => TickAction::Continue,
                         };
                     }
@@ -1193,12 +1266,24 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                     done: &done_titles,
                 };
                 let result = pick(&agent, input, night, sched.wake, &mut pick_tick);
-                if let Some(active) = pending.take() {
-                    active.cancel();
-                }
+                let late_stop = finish_pending_stop(&mut pending);
                 let mut s = lock();
                 s.refilling = false;
                 s.agents[i].runs += 1;
+                if let Some((stop_result, checked)) = late_stop
+                    && let Some(stop) = &agent.stop
+                {
+                    record_stop_result(
+                        &mut s.agents[i],
+                        &stop.name,
+                        stop_result,
+                        checked,
+                        sched.wake,
+                        log,
+                        me,
+                        "",
+                    );
+                }
                 match result {
                     Ok(picks) => {
                         let mut added = 0;
@@ -1363,10 +1448,11 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         let mut tick = || -> TickAction {
             let mut low_reason = None;
             let mut stop_action = None;
-            if let Some(result) = stop_pending.as_ref().and_then(PendingStop::poll) {
+            if let Some((result, checked)) = stop_pending.as_ref().and_then(PendingStop::poll) {
                 stop_pending = None;
                 if let Some(stop) = &agent.stop {
-                    let action = apply_stop_result(&stop.name, shared, i, sched.wake, result);
+                    let action =
+                        apply_stop_result(&stop.name, shared, i, sched.wake, result, checked);
                     if let TickAction::StopCondition { name, error, .. } = &action {
                         low_saved = true;
                         low_reason = Some(match error {
@@ -1435,9 +1521,7 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
         let outcome = runner::invoke(
             &agent, &matcher, &prompt, &task.dir, &log_path, deadline, &mut tick,
         );
-        if let Some(active) = stop_pending.take() {
-            active.cancel();
-        }
+        let late_stop = finish_pending_stop(&mut stop_pending);
         // `runner::invoke` has ended the agent and its tools, and no other worker can claim the
         // task until it goes back to Pending below, so a lock still here was left by a killed git.
         // Left in place, it would refuse the save after this run and every later one.
@@ -1585,6 +1669,20 @@ fn worker(i: usize, shared: &Mutex<Shared>, log: &Log, opts: &Options, night: &P
                 retire = st.failures_in_row >= 3;
                 st.retired = retire;
             }
+        }
+        if let Some((stop_result, checked)) = late_stop
+            && let Some(stop) = &agent.stop
+        {
+            record_stop_result(
+                st,
+                &stop.name,
+                stop_result,
+                checked,
+                sched.wake,
+                log,
+                me,
+                &task.slug,
+            );
         }
         let t = &mut s.tasks[idx];
         t.runs += 1;
@@ -1833,9 +1931,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_pending_stop_check_does_not_block_the_callback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = tmp.path().join("started");
         let stop = stop::Stop {
             name: "go".into(),
-            command: vec!["sh".into(), "-c".into(), "sleep 5".into()],
+            command: vec![
+                "sh".into(),
+                "-c".into(),
+                format!("touch '{}'; sleep 5", marker.display()),
+            ],
         };
         let started = std::time::Instant::now();
         let pending = PendingStop::start(&stop, stop::TIMEOUT);
@@ -1843,17 +1947,26 @@ mod tests {
             started.elapsed() < Duration::from_millis(500),
             "starting the worker thread blocked"
         );
+        let wait_start = std::time::Instant::now();
+        while !marker.exists() {
+            assert!(
+                wait_start.elapsed() < Duration::from_secs(2),
+                "the helper never started"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         pending.cancel();
         let waited = std::time::Instant::now();
-        loop {
-            if pending.poll().is_some() {
-                break;
+        let result = loop {
+            if let Some((result, _)) = pending.poll() {
+                break result;
             }
             assert!(
                 waited.elapsed() < Duration::from_secs(2),
                 "the cancelled helper did not return"
             );
             std::thread::sleep(Duration::from_millis(10));
-        }
+        };
+        assert_eq!(result, stop::Check::Continue { recheck_at: None });
     }
 }
