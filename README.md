@@ -241,7 +241,7 @@ reserve_percent = 20            # keep 20% for the morning (agents with usage; 0
 command = ["my-agent", "--yes", "{prompt}"]
 limit_patterns = ["(?mR)^Billing account balance exhausted$"]
 sessions = ["~/.my-agent/sessions"]  # replaces the built-in folders (.jsonl, .json, .zst); [] keeps them
-stop = "my-budget"              # optional [stops.<name>] below
+# stop = "my-budget"            # optional [stops.<name>] below
 ```
 
 **A custom stop condition.** When sleepytoken cannot read an agent's budget, like an agent running on another subscription through a custom command, a named stop condition decides when to stop it. Several agents can share one condition when they use the same subscription:
@@ -255,7 +255,7 @@ command = ["pi", "--print", "{prompt}"]
 stop = "opencode-go"
 ```
 
-The command is an argv array, run without a shell, and `~` at the start of an argument is expanded. It must exit 0 and print one JSON object on stdout: `{"stop": false}` or `{"stop": true, "recheck_at": "2026-12-24T09:00:00+08:00"}`. The optional `recheck_at` (RFC3339) tells when to look again: after `stop: true` the agent waits until then if it is before `wake`, and after `stop: false` the next check waits until then. `stop: true` stops the agent and saves a checkpoint, like `reserve_percent`; an agent with both stops when either one does. sleepytoken checks before the night starts, before the agent's next task, and every 60 seconds during a run. If the command fails, takes over 10 seconds, or prints invalid JSON, sleepytoken saves a checkpoint, stops that agent for the night and logs the failure instead of spending the rest. A `stop` that names no `[stops.<name>]` stops `run` and `sleepytoken config` with an error.
+The command is an argv array, run without a shell, and `~` at the start of an argument is expanded. It must exit 0 and print one JSON object on stdout: `{"stop": false}` or `{"stop": true, "recheck_at": "2026-12-24T09:00:00+08:00"}`. The optional `recheck_at` (RFC3339) tells when to look again: after `stop: true` the agent waits until then if it is before `wake`, and after `stop: false` the next check waits until then. `stop: true` stops the agent and saves a checkpoint, like `reserve_percent`; an agent with both stops when either one does. sleepytoken checks before the night starts, before the agent's next task, and every 60 seconds while an agent runs a task or picks more work. If the command fails, takes over 10 seconds, or prints invalid JSON, sleepytoken saves a checkpoint, stops that agent for the night and logs the failure instead of spending the rest. A `stop` that names no `[stops.<name>]` stops `run` and `sleepytoken config` with an error.
 
 **A second account.** `like` runs a built-in agent again with the files of another login, for example a personal and a work Claude subscription. They work in parallel and take over from each other like any two agents:
 
